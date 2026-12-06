@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMutex>
+#include <QRect>
 #include <QSize>
 #include <QString>
 #include <QThread>
@@ -50,7 +51,18 @@ Q_DECLARE_METATYPE(RawFrame)
 // Turns NV12 into a picture, upright: rotation is the clockwise turn in
 // degrees (0, 90, 180, 270), mirror flips it left to right afterwards, and
 // shrink takes every nth pixel each way, for a preview that costs less.
-QImage toImage(const uchar *data, const QSize &size, int stride, int rotation, bool mirror, int shrink);
+// Only the part of the frame within crop is taken, when one is given.
+QImage toImage(const uchar *data, const QSize &size, int stride, int rotation, bool mirror, int shrink,
+               const QRect &crop = QRect());
+
+// The middle of a frame that a zoom leaves, in percent: 100 is all of it,
+// 200 half its width and height. It starts on even pixels, as NV12 needs.
+QRect zoomedPart(const QSize &size, int percent);
+
+// Degrees a camera's picture has to turn clockwise to stand upright while
+// the device itself is turned clockwise by turn degrees. A front camera
+// looks back at whoever holds it, and sees the device turn the other way.
+int uprightTurn(const CameraInfo &camera, int turn);
 
 // The cameras under devDir, in device order. Devices that can't capture NV12
 // are left out.
@@ -84,6 +96,15 @@ public:
     // The receiver says when it is done with a frame; until then no further
     // frame is sent, so a slow window drops frames rather than queueing them.
     void consumed() { m_pending = false; }
+    // How the device is held and how far it is zoomed in, followed while it
+    // streams: view turns the preview, to stand upright in the window; file
+    // turns the photos and videos, to stand upright for whoever took them;
+    // zoom, in percent, crops the preview and the photos.
+    void setView(int view, int file, int zoom) {
+        m_viewTurn = view;
+        m_fileTurn = file;
+        m_zoom = zoom;
+    }
 
 signals:
     void preview(const QImage &image);
@@ -119,6 +140,9 @@ private:
     bool m_finish = false;
     std::atomic<bool> m_stop{false};
     std::atomic<bool> m_pending{false};
+    std::atomic<int> m_viewTurn{0};
+    std::atomic<int> m_fileTurn{0};
+    std::atomic<int> m_zoom{100};
     QMutex m_mutex;
     QString m_photoFile;
 };

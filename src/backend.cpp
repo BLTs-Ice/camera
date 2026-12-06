@@ -12,7 +12,9 @@
 #include <linux/videodev2.h>
 #include <memory>
 
-Backend::Backend(const Places &places, QObject *parent) : QObject(parent), m_places(places) {
+Backend::Backend(const Places &places, QObject *parent)
+    : QObject(parent), m_places(places), m_orientation(places.sensor) {
+    connect(&m_orientation, &DeviceOrientation::changed, this, [this] { setDeviceTurn(m_orientation.turn()); });
     if (m_places.photos.isEmpty())
         m_places.photos = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/Omacam";
     if (m_places.videos.isEmpty())
@@ -124,12 +126,56 @@ void Backend::nextVideoQuality() {
         restart();
 }
 
+int Backend::screenTurnFor(bool sensor, bool sideways, int deviceTurn, int previous) {
+    if (!sensor)
+        return 0;
+    const int first = sideways ? 90 : 0;
+    const auto fits = [first](int turn) { return turn == first || turn == first + 180; };
+    return fits(deviceTurn) ? deviceTurn : fits(previous) ? previous : first;
+}
+
+void Backend::setDeviceTurn(int turn) {
+    m_sensor = true;
+    m_deviceTurn = ((turn % 360) + 360) % 360 / 90 * 90;
+    m_screenTurn = screenTurnFor(m_sensor, m_sideways, m_deviceTurn, m_screenTurn);
+    applyView();
+    emit turnChanged();
+}
+
+void Backend::setWindowSideways(bool sideways) {
+    if (sideways == m_sideways)
+        return;
+    m_sideways = sideways;
+    const int turn = screenTurnFor(m_sensor, m_sideways, m_deviceTurn, m_screenTurn);
+    if (turn == m_screenTurn)
+        return;
+    m_screenTurn = turn;
+    applyView();
+    emit turnChanged();
+}
+
+void Backend::setZoom(qreal zoom) {
+    zoom = canZoom() ? qBound(1.0, zoom, maxZoom) : 1.0;
+    if (qFuzzyCompare(zoom, m_zoom))
+        return;
+    m_zoom = zoom;
+    applyView();
+    emit zoomChanged();
+}
+
+void Backend::applyView() {
+    m_capture.setView(m_screenTurn, m_deviceTurn, qRound(m_zoom * 100));
+}
+
 void Backend::restart() {
     if (m_cameras.isEmpty() || !m_started)
         return;
     stopRecording();
     m_capture.stop();
     setProblem(QString());
+    // Each camera, and each of photo and video, starts with all it sees.
+    setZoom(1.0);
+    applyView();
     m_capture.begin(m_cameras[m_camera], previewSize(), m_videoMode ? quality().rate : 30);
     applyControls();
 }

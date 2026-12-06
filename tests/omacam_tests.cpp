@@ -12,6 +12,9 @@ extern "C" {
 
 #include <QDir>
 #include <QFile>
+#include <QSignalSpy>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -27,6 +30,7 @@ extern "C" {
 
 #include "backend.h"
 #include "previewitem.h"
+#include <QPainter>
 #include "theme.h"
 #include "translator.h"
 
@@ -195,6 +199,8 @@ private slots:
         places.devices = dir.path() + "/dev";
         places.photos = dir.path() + "/photos";
         places.videos = dir.path() + "/videos";
+        // No sensor: a test says how the device is held.
+        places.sensor = false;
         QDir().mkpath(places.devices);
         return places;
     }
@@ -497,6 +503,192 @@ private slots:
         avformat_close_input(&in);
     }
 
+    void thePictureLiesAboveTheControlsWhenItFits() {
+        QTemporaryDir dir;
+        Backend backend(emptyPlaces(dir));
+        PreviewItem preview;
+        preview.setSource(&backend);
+        preview.setWidth(360);
+        preview.setHeight(640);
+        preview.setInset(120);
+
+        // A photo, three to four, has room above the controls.
+        QImage photo(300, 400, QImage::Format_RGB32);
+        photo.fill(Qt::gray);
+        emit backend.preview(photo);
+        QCOMPARE(preview.pictureRect(), QRectF(0, 20, 360, 480));
+
+        // A video, nine to sixteen, fills the window, beneath them too.
+        QImage video(90, 160, QImage::Format_RGB32);
+        video.fill(Qt::gray);
+        emit backend.preview(video);
+        QCOMPARE(preview.pictureRect(), QRectF(0, 0, 360, 640));
+
+        // Drawn, the strips the photo leaves are the photo's own colour,
+        // dimmed, rather than black.
+        emit backend.preview(photo);
+        QImage drawn(360, 640, QImage::Format_RGB32);
+        drawn.fill(Qt::black);
+        QPainter painter(&drawn);
+        preview.paint(&painter);
+        painter.end();
+        QVERIFY(qGray(drawn.pixel(180, 5)) > 40);
+        QVERIFY(qGray(drawn.pixel(180, 5)) < qGray(drawn.pixel(180, 300)));
+    }
+
+    void aVideoRunsOnUnderTheDesktopsBar() {
+        // A phone's screen, 360 by 640, of which the bar takes the top 24.
+        QTemporaryDir dir;
+        Backend backend(emptyPlaces(dir));
+        PreviewItem preview;
+        preview.setSource(&backend);
+        preview.setWidth(360);
+        preview.setHeight(616);
+        preview.setInset(120);
+        preview.setUnder(24);
+
+        // A video is the screen's shape: it keeps the screen's whole width,
+        // and its top lies under the bar.
+        QImage video(90, 160, QImage::Format_RGB32);
+        video.fill(Qt::gray);
+        emit backend.preview(video);
+        QCOMPARE(preview.pictureRect(), QRectF(0, -24, 360, 640));
+
+        // A photo has room below the bar and above the controls.
+        QImage photo(300, 400, QImage::Format_RGB32);
+        photo.fill(Qt::gray);
+        emit backend.preview(photo);
+        QCOMPARE(preview.pictureRect(), QRectF(0, 8, 360, 480));
+    }
+
+    void thePictureLiesBesideTheControlsWhenTheDeviceIsOnItsSide() {
+        QTemporaryDir dir;
+        Backend backend(emptyPlaces(dir));
+        PreviewItem preview;
+        preview.setSource(&backend);
+        preview.setWidth(640);
+        preview.setHeight(360);
+        preview.setInset(120);
+
+        // A photo, four to three, has room beside controls on either side.
+        QImage photo(400, 300, QImage::Format_RGB32);
+        photo.fill(Qt::gray);
+        emit backend.preview(photo);
+        preview.setInsetEdge(Qt::LeftEdge);
+        QCOMPARE(preview.pictureRect(), QRectF(140, 0, 480, 360));
+        preview.setInsetEdge(Qt::RightEdge);
+        QCOMPARE(preview.pictureRect(), QRectF(20, 0, 480, 360));
+    }
+
+    void aTurnedDeviceTurnsItsPictures_data() {
+        QTest::addColumn<bool>("front");
+        QTest::addColumn<int>("rotation");
+        QTest::addColumn<int>("turn");
+        QTest::addColumn<int>("upright");
+        // The rear sensor needs a quarter turn while the phone is upright,
+        // and none once the phone itself has made up for it.
+        QTest::newRow("rear upright") << false << 90 << 0 << 90;
+        QTest::newRow("rear, turned clockwise") << false << 90 << 90 << 180;
+        QTest::newRow("rear, turned back") << false << 90 << 270 << 0;
+        QTest::newRow("rear, upside down") << false << 90 << 180 << 270;
+        // The front one looks the other way, and sees the turn reversed.
+        QTest::newRow("front upright") << true << 270 << 0 << 270;
+        QTest::newRow("front, turned clockwise") << true << 270 << 90 << 180;
+        QTest::newRow("front, turned back") << true << 270 << 270 << 0;
+    }
+
+    void aTurnedDeviceTurnsItsPictures() {
+        QFETCH(bool, front);
+        QFETCH(int, rotation);
+        QFETCH(int, turn);
+        CameraInfo camera;
+        camera.front = front;
+        camera.rotation = rotation;
+        QTEST(uprightTurn(camera, turn), "upright");
+    }
+
+    void theSensorsWordsAreTurns() {
+        QCOMPARE(DeviceOrientation::turnOf("normal"), 0);
+        QCOMPARE(DeviceOrientation::turnOf("left-up"), 90);
+        QCOMPARE(DeviceOrientation::turnOf("bottom-up"), 180);
+        QCOMPARE(DeviceOrientation::turnOf("right-up"), 270);
+        // Lying flat says nothing about a turn.
+        QCOMPARE(DeviceOrientation::turnOf("undefined"), -1);
+    }
+
+    void theScreenFollowsTheDeviceOnlyWhenTheDesktopTurnsIt() {
+        // No sensor, as on a laptop: a wide window is just a wide window.
+        QCOMPARE(Backend::screenTurnFor(false, true, 0, 0), 0);
+        // The device is turned and the window has gone sideways with it.
+        QCOMPARE(Backend::screenTurnFor(true, true, 90, 0), 90);
+        QCOMPARE(Backend::screenTurnFor(true, true, 270, 0), 270);
+        // Turned, with the window still upright: rotation is locked, or the
+        // desktop has not caught up yet.
+        QCOMPARE(Backend::screenTurnFor(true, false, 90, 0), 0);
+        // Back upright before the desktop turns the window back.
+        QCOMPARE(Backend::screenTurnFor(true, true, 0, 270), 270);
+
+        QTemporaryDir dir;
+        Backend backend(emptyPlaces(dir));
+        QSignalSpy turned(&backend, &Backend::turnChanged);
+        backend.setDeviceTurn(90);
+        QCOMPARE(backend.deviceTurn(), 90);
+        QCOMPARE(backend.screenTurn(), 0);
+        backend.setWindowSideways(true);
+        QCOMPARE(backend.screenTurn(), 90);
+        QCOMPARE(turned.count(), 2);
+    }
+
+    void zoomTakesTheMiddleOfTheFrame() {
+        QCOMPARE(zoomedPart(QSize(1024, 768), 100), QRect(0, 0, 1024, 768));
+        QCOMPARE(zoomedPart(QSize(1024, 768), 200), QRect(256, 192, 512, 384));
+        // Always on even pixels, whatever the zoom.
+        const QRect odd = zoomedPart(QSize(1024, 768), 130);
+        QCOMPARE(odd.x() % 2, 0);
+        QCOMPARE(odd.y() % 2, 0);
+        QCOMPARE(odd.width() % 2, 0);
+        QCOMPARE(odd.height() % 2, 0);
+
+        // A frame dark all over but for a bright middle: zoomed in to the
+        // middle, the picture is bright from edge to edge.
+        const QSize size(64, 48);
+        QByteArray frame(size.width() * size.height() * 3 / 2, char(128));
+        for (int y = 0; y < size.height(); ++y) {
+            for (int x = 0; x < size.width(); ++x) {
+                const bool middle = x >= 16 && x < 48 && y >= 12 && y < 36;
+                frame[y * size.width() + x] = char(middle ? 235 : 16);
+            }
+        }
+        const auto *data = reinterpret_cast<const uchar *>(frame.constData());
+        const QImage whole = toImage(data, size, size.width(), 0, false, 1);
+        QCOMPARE(whole.size(), size);
+        QVERIFY(qGray(whole.pixel(2, 2)) < 40);
+        const QImage zoomed = toImage(data, size, size.width(), 0, false, 1, zoomedPart(size, 200));
+        QCOMPARE(zoomed.size(), QSize(32, 24));
+        QVERIFY(qGray(zoomed.pixel(0, 0)) > 200);
+        QVERIFY(qGray(zoomed.pixel(31, 23)) > 200);
+        // Turned, the crop is the same part of the scene.
+        const QImage turned = toImage(data, size, size.width(), 90, false, 1, zoomedPart(size, 200));
+        QCOMPARE(turned.size(), QSize(24, 32));
+        QVERIFY(qGray(turned.pixel(0, 0)) > 200);
+
+        // The backend keeps the zoom within what a photo can be cropped to,
+        // and a video is never zoomed.
+        QTemporaryDir dir;
+        Backend backend(emptyPlaces(dir));
+        backend.setZoom(2.5);
+        QCOMPARE(backend.zoom(), 2.5);
+        backend.setZoom(40);
+        QCOMPARE(backend.zoom(), Backend::maxZoom);
+        backend.setZoom(0.2);
+        QCOMPARE(backend.zoom(), 1.0);
+        backend.setZoom(3);
+        backend.setVideoMode(true);
+        QVERIFY(!backend.canZoom());
+        backend.setZoom(3);
+        QCOMPARE(backend.zoom(), 1.0);
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -684,6 +876,32 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void helpAndVersionNeedNoDisplay() {
+        // The binary beside the tests, with every way to a display taken away.
+        const QString binary = QCoreApplication::applicationDirPath() + "/omacam";
+        QVERIFY2(QFile::exists(binary), qPrintable(binary));
+        QProcessEnvironment bare = QProcessEnvironment::systemEnvironment();
+        for (const char *name : {"WAYLAND_DISPLAY", "DISPLAY", "QT_QPA_PLATFORM"})
+            bare.remove(name);
+        const auto run = [&](const QStringList &arguments, QByteArray *out, QByteArray *err) {
+            QProcess process;
+            process.setProcessEnvironment(bare);
+            process.start(binary, arguments);
+            if (!process.waitForFinished(10000))
+                return -1;
+            *out = process.readAllStandardOutput();
+            *err = process.readAllStandardError();
+            return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+        };
+        QByteArray out, err;
+        QCOMPARE(run({"--version"}, &out, &err), 0);
+        QVERIFY2(out.startsWith("omacam "), out.constData());
+        QCOMPARE(run({"--help"}, &out, &err), 0);
+        QVERIFY(out.contains("Usage: omacam"));
+        QCOMPARE(run({"--nonsense"}, &out, &err), 1);
+        QVERIFY(err.contains("unknown argument --nonsense"));
+    }
+
     void windowLoadsAndAnswersTheKeyboard() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
@@ -736,6 +954,51 @@ private slots:
         QVERIFY(button);
         QVERIFY(button->property("on").toBool());
         QCOMPARE(button->property("color").value<QColor>(), theme.accent());
+
+        // A tap on a control stays there: the viewfinder beneath neither
+        // focuses nor shows its ring. A tap on the viewfinder does.
+        auto *ring = item(window->contentItem(), "focusRing");
+        QVERIFY(ring);
+        for (const char *name : {"videoMode", "autoFocus"}) {
+            auto *control = item(window->contentItem(), name);
+            QVERIFY(control);
+            QTest::mouseClick(window, Qt::LeftButton, {}, control->mapToScene(QPointF(control->width() / 2,
+                                                                                   control->height() / 2)).toPoint());
+            QTest::qWait(150);
+            QCOMPARE(ring->property("opacity").toReal(), 0.0);
+        }
+        QVERIFY(backend.videoMode());
+        QVERIFY(!backend.autoFocus());
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, window->height() / 4));
+        QTRY_VERIFY(ring->property("opacity").toReal() > 0.0);
+
+        // The keyboard zooms a photo, and the lens in use says how far.
+        QTest::keyClick(window, Qt::Key_V);
+        QVERIFY(!backend.videoMode());
+        QTest::keyClick(window, Qt::Key_Plus);
+        QCOMPARE(backend.zoom(), 1.25);
+        QTest::keyClick(window, Qt::Key_Minus);
+        QCOMPARE(backend.zoom(), 1.0);
+
+        // Held on its side with the desktop following, the controls keep
+        // their place on the device: the deck turns with the screen, and
+        // the controls lie along the window's side.
+        auto *deck = item(window->contentItem(), "deck");
+        auto *preview = item(window->contentItem(), "preview");
+        QVERIFY(deck && preview);
+        QCOMPARE(deck->rotation(), 0.0);
+        QCOMPARE(preview->property("insetEdge").toInt(), int(Qt::BottomEdge));
+        const QSize upright = window->size();
+        backend.setDeviceTurn(90);
+        window->resize(upright.transposed());
+        QTRY_COMPARE(backend.screenTurn(), 90);
+        QCOMPARE(deck->rotation(), 90.0);
+        QCOMPARE(preview->property("insetEdge").toInt(), int(Qt::LeftEdge));
+        QCOMPARE(deck->width(), qreal(upright.width()));
+        QCOMPARE(deck->height(), qreal(upright.height()));
+        backend.setDeviceTurn(0);
+        window->resize(upright);
+        QTRY_COMPARE(backend.screenTurn(), 0);
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');

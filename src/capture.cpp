@@ -34,15 +34,32 @@ QString errnoText(const char *what) {
 
 } // namespace
 
-QImage toImage(const uchar *data, const QSize &size, int stride, int rotation, bool mirror, int shrink) {
+QRect zoomedPart(const QSize &size, int percent) {
+    percent = qMax(100, percent);
+    const int width = qMax(2, int(qint64(size.width()) * 100 / percent) & ~1);
+    const int height = qMax(2, int(qint64(size.height()) * 100 / percent) & ~1);
+    return QRect(((size.width() - width) / 2) & ~1, ((size.height() - height) / 2) & ~1, width, height);
+}
+
+int uprightTurn(const CameraInfo &camera, int turn) {
+    return ((camera.rotation + (camera.front ? 360 - turn : turn)) % 360 + 360) % 360;
+}
+
+QImage toImage(const uchar *data, const QSize &size, int stride, int rotation, bool mirror, int shrink,
+               const QRect &crop) {
     shrink = qMax(1, shrink);
-    const int width = size.width() / shrink;
-    const int height = size.height() / shrink;
+    // A crop starts on even pixels, so its chroma starts with a U.
+    const QRect part = crop.isValid() ? crop.intersected(QRect(QPoint(0, 0), size)) : QRect(QPoint(0, 0), size);
+    const int left = part.x() & ~1;
+    const int top = part.y() & ~1;
+    const int width = part.width() / shrink;
+    const int height = part.height() / shrink;
     const bool sideways = rotation == 90 || rotation == 270;
     QImage image(sideways ? QSize(height, width) : QSize(width, height), QImage::Format_RGB32);
     if (image.isNull() || width <= 0 || height <= 0)
         return QImage();
-    const uchar *chroma = data + size_t(stride) * size.height();
+    const uchar *chroma = data + size_t(stride) * size.height() + size_t(stride) * (top / 2) + left;
+    data += size_t(stride) * top + left;
     const int outWidth = image.width();
     const int outHeight = image.height();
     QRgb *pixels = reinterpret_cast<QRgb *>(image.bits());
@@ -527,7 +544,8 @@ bool Capture::openEncoder(Encoder &encoder, const Stream &stream, const DirectRe
     ok = ok && xioctl(encoder.fd, VIDIOC_STREAMON, &type) == 0;
     type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
     ok = ok && xioctl(encoder.fd, VIDIOC_STREAMON, &type) == 0;
-    ok = ok && encoder.recorder.begin({recording.file, stream.size, stream.rate, recording.hevc, m_camera.rotation,
+    ok = ok && encoder.recorder.begin({recording.file, stream.size, stream.rate, recording.hevc,
+                                       uprightTurn(m_camera, m_fileTurn),
                                        recording.sound});
     if (!ok) {
         encoder.recorder.end();
@@ -681,7 +699,8 @@ void Capture::run() {
                 // A front camera's photo is kept as the preview showed it,
                 // mirrored, so what was framed is what is saved.
                 const QImage image = toImage(reinterpret_cast<const uchar *>(still.data.constData()), still.size,
-                                             still.stride, m_camera.rotation, m_camera.front, 1);
+                                             still.stride, uprightTurn(m_camera, m_fileTurn), m_camera.front, 1,
+                                             zoomedPart(still.size, m_zoom));
                 // Written beside the target and renamed, so a photo is never
                 // left half written.
                 QSaveFile file(photoFile);
@@ -742,9 +761,11 @@ void Capture::run() {
             // shrunk when the frames are large: the phone draws without a
             // GPU.
             if (!m_pending.exchange(true)) {
-                const int shrink = frame.size.width() > 1920 ? 4 : frame.size.width() > 1280 ? 2 : 1;
+                // Zoomed in, fewer pixels are left to show, and fewer are skipped.
+                const QRect part = zoomedPart(frame.size, m_zoom);
+                const int shrink = part.width() > 1920 ? 4 : part.width() > 1280 ? 2 : 1;
                 emit preview(toImage(reinterpret_cast<const uchar *>(frame.data.constData()), frame.size,
-                                     frame.stride, m_camera.rotation, m_camera.front, shrink));
+                                     frame.stride, uprightTurn(m_camera, m_viewTurn), m_camera.front, shrink, part));
             }
             bool lent = false;
             if (encoder.active() && !encoder.ending) {

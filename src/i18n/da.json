@@ -10,11 +10,12 @@
   "No camera found": "Intet kamera fundet",
   "Open the last photo or video": "Åbn det seneste foto eller den seneste video",
   "Photo": "Foto",
-  "Quit": "Afslut",
+  "Quit, or end the video being recorded": "Afslut, eller stop den video, der optages",
   "Show or hide the shortcuts": "Vis eller skjul genvejene",
   "Switch between front and rear": "Skift mellem front og bagside",
   "Switch between photo and video": "Skift mellem foto og video",
   "Take a photo, or start and stop a video": "Tag et foto, eller start og stop en video",
   "The camera stopped: %1": "Kameraet stoppede: %1",
-  "Video": "Video"
+  "Video": "Video",
+  "Zoom in or out": "Zoom ind eller ud"
 }

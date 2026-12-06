@@ -1,0 +1,77 @@
+# Omacam
+
+A camera for Omarchy on a phone held upright: photos and video from the rear,
+telephoto and front cameras, with sound, through the phone's own video encoder
+where it has one. Built for the iPhone 8 Plus running Omarchy A.
+
+Photos go to `~/Pictures/Omacam`, videos to `~/Videos/Omacam`.
+
+## Using it
+
+The whole window is the viewfinder; what the picture leaves free is filled
+with a dim, blurred copy of it. Tap to focus there, hold to lock focus and
+exposure. The chips above the controls pick the lens, the video quality and
+focusing by hand.
+
+Held on its side, the device saves photos and videos the way it is held,
+from every camera and at every size; a video keeps the way it was held when
+it began. The controls stay where they are on the device, under the same
+thumb, and what is drawn on them turns to face whoever holds it. How the
+device is held comes from its accelerometer, through iio-sensor-proxy.
+
+Two fingers zoom a photo, up to five times, by cropping to its middle; the
+chip of the lens in use says how far, and a tap on it goes back. A video is
+not zoomed: its frames go to the encoder as the camera gives them.
+
+On a device held in the hand the picture is laid out over the whole screen,
+so a video keeps the screen's width and its top lies under the desktop's bar.
+
+| Key | Action |
+| --- | --- |
+| Space | Take a photo, or start and stop a video |
+| V | Switch between photo and video |
+| C | Next camera |
+| F | Focus again |
+| L | Lock focus and exposure |
+| ↑ ↓ | Brighter or darker |
+| + − | Zoom in or out |
+| O | Open the last photo or video |
+| ? | Show or hide the shortcuts |
+| Q | Quit, or end the video being recorded |
+
+`omacam --help` and `omacam --version` answer without a display. There is
+nothing else to drive from the command line: the app needs its cameras.
+
+## Building
+
+```sh
+bin/build   # cmake into build/
+bin/test    # builds, then runs the tests offscreen
+cmake --install build --prefix ~/.local
+```
+
+It needs Qt 6 (base, declarative, svg, wayland), FFmpeg's libraries and
+PipeWire. On Omarchy A `~/.local/bin` is not on the launcher's path: give the
+installed `omacam.desktop` the full path in `Exec=`.
+
+## The icon
+
+`share/omacam.svg` is the icon in fixed colors, for desktops that draw it as
+it is. `share/omacam.svg.tpl` is the same drawing for Omarchy's icon sets,
+which color it with the theme: put it in `~/.config/omarchy/icons/papercraft/`
+and run `omarchy-theme-set-icons`.
+
+## Where it leaves Omarchy's app conventions, and why
+
+- **It links FFmpeg's libraries** instead of running the `ffmpeg` command.
+  Picture and sound stay together only when every frame carries the time the
+  camera took it and every block of sound the time the microphone heard it,
+  and the first block of AAC is placed by hand; the command line gives no say
+  over either. With the libraries the two are about 12 ms apart, and the same
+  from one recording to the next.
+- **What lies on the picture is white on a dark veil**, whatever the theme: a
+  theme's colors can't be read on whatever the camera happens to see. The
+  accent, the corners and everything off the picture follow the theme.
+- **Q does not ask before quitting.** There is no unsaved work to lose: a
+  photo is on disk when it is taken, and a video being recorded is ended and
+  saved first, with Q then only ending the video.

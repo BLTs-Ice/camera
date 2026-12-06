@@ -2,6 +2,7 @@
 
 #include <QGuiApplication>
 #include <QIcon>
+#include <QImage>
 #include <QKeySequence>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
@@ -10,8 +11,11 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+
+#include <cstdio>
 
 #include "backend.h"
 #include "previewitem.h"
@@ -33,10 +37,35 @@ static bool openGlIsSoftware() {
     return renderer.contains("llvmpipe") || renderer.contains("softpipe") || renderer.contains("swrast");
 }
 
+static const char version[] = "0.1.0";
+
+static const char usage[] =
+    "Usage: omacam [--help] [--version]\n"
+    "\n"
+    "A camera for photos and video. It opens a window; there is nothing to\n"
+    "drive from the command line. Photos go to ~/Pictures/Omacam and videos to\n"
+    "~/Videos/Omacam.\n";
+
 int main(int argc, char *argv[]) {
+    // Answered before the application is made: without a display it would
+    // abort in its constructor, before it had seen what was asked.
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray argument(argv[i]);
+        if (argument == "--help" || argument == "-h") {
+            fputs(usage, stdout);
+            return 0;
+        }
+        if (argument == "--version" || argument == "-v") {
+            printf("omacam %s\n", version);
+            return 0;
+        }
+        fprintf(stderr, "omacam: unknown argument %s\n\n%s", argv[i], usage);
+        return 1;
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("omacam");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(version);
 
     // Matches the window to omacam.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -62,7 +91,20 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    Backend backend;
+    // Looked at offscreen with a picture to show (see below), the window
+    // keeps away from this machine's own cameras.
+    Places places;
+    QTemporaryDir nowhere;
+    if (qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT") && qEnvironmentVariableIsSet("OMACAM_LOOK_PICTURE")) {
+        places.devices = nowhere.path();
+        places.probe = false;
+        places.encoder = nowhere.path() + "/encoder";
+        places.sensor = false;
+    }
+    Backend backend(places);
+    // Looked at offscreen, OMACAM_LOOK_TURN says how the device is held.
+    if (qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT") && qEnvironmentVariableIsSet("OMACAM_LOOK_TURN"))
+        backend.setDeviceTurn(qEnvironmentVariableIntValue("OMACAM_LOOK_TURN"));
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -81,6 +123,10 @@ int main(int argc, char *argv[]) {
         const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
         if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
             window->resize(size[0].toInt(), size[1].toInt());
+        // There is no camera to look through offscreen: OMACAM_LOOK_PICTURE
+        // names a picture to show in the viewfinder instead.
+        if (const QImage picture(qEnvironmentVariable("OMACAM_LOOK_PICTURE")); !picture.isNull())
+            QTimer::singleShot(600, &app, [&backend, picture] { emit backend.preview(picture); });
         const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {

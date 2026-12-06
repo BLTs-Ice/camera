@@ -10,11 +10,12 @@
   "No camera found": "Kamera bulunamadı",
   "Open the last photo or video": "Son fotoğrafı ya da videoyu aç",
   "Photo": "Fotoğraf",
-  "Quit": "Çık",
+  "Quit, or end the video being recorded": "Çık ya da kaydedilen videoyu bitir",
   "Show or hide the shortcuts": "Kısayolları göster ya da gizle",
   "Switch between front and rear": "Ön ve arka kamera arasında geç",
   "Switch between photo and video": "Fotoğraf ve video arasında geç",
   "Take a photo, or start and stop a video": "Fotoğraf çek ya da videoyu başlat ve durdur",
   "The camera stopped: %1": "Kamera durdu: %1",
-  "Video": "Video"
+  "Video": "Video",
+  "Zoom in or out": "Yakınlaştır ya da uzaklaştır"
 }

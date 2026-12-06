@@ -10,11 +10,12 @@
   "No camera found": "No camera found",
   "Open the last photo or video": "Open the last photo or video",
   "Photo": "Photo",
-  "Quit": "Quit",
+  "Quit, or end the video being recorded": "Quit, or end the video being recorded",
   "Show or hide the shortcuts": "Show or hide the shortcuts",
   "Switch between front and rear": "Switch between front and rear",
   "Switch between photo and video": "Switch between photo and video",
   "Take a photo, or start and stop a video": "Take a photo, or start and stop a video",
   "The camera stopped: %1": "The camera stopped: %1",
-  "Video": "Video"
+  "Video": "Video",
+  "Zoom in or out": "Zoom in or out"
 }

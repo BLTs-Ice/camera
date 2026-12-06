@@ -12,6 +12,7 @@
 #include <memory>
 
 #include "capture.h"
+#include "orientation.h"
 
 // Where the app looks for cameras and keeps what it makes. The tests point
 // these at temporary directories.
@@ -25,6 +26,8 @@ struct Places {
     // The encoder's device: videos are recorded through it, and without
     // one there is no video mode.
     QString encoder;
+    // Whether to ask the accelerometer how the device is held.
+    bool sensor = true;
 };
 
 // One way a video can be recorded.
@@ -55,6 +58,11 @@ class Backend : public QObject {
     Q_PROPERTY(bool autoFocus READ autoFocus NOTIFY controlsChanged)
     Q_PROPERTY(int focusPosition READ focusPosition NOTIFY controlsChanged)
     Q_PROPERTY(bool locked READ locked NOTIFY controlsChanged)
+    Q_PROPERTY(int deviceTurn READ deviceTurn NOTIFY turnChanged)
+    Q_PROPERTY(bool handheld READ handheld NOTIFY turnChanged)
+    Q_PROPERTY(int screenTurn READ screenTurn NOTIFY turnChanged)
+    Q_PROPERTY(qreal zoom READ zoom NOTIFY zoomChanged)
+    Q_PROPERTY(bool canZoom READ canZoom NOTIFY videoModeChanged)
 
 public:
     explicit Backend(const Places &places = Places(), QObject *parent = nullptr);
@@ -85,6 +93,22 @@ public:
     bool autoFocus() const { return m_autoFocus; }
     int focusPosition() const { return m_focusPosition; }
     bool locked() const { return m_locked; }
+    // Degrees the device is turned clockwise from upright: what is on the
+    // controls turns against it, and photos and videos are saved upright
+    // for whoever holds it so.
+    int deviceTurn() const { return m_deviceTurn; }
+    // A device that knows how it is held is one held in the hand, where the
+    // camera takes the whole screen.
+    bool handheld() const { return m_orientation.present(); }
+    // Degrees the desktop has turned the screen to follow the device: the
+    // window is upright for whoever holds the device turned that far.
+    int screenTurn() const { return m_screenTurn; }
+    // 1 shows all the camera sees; more crops to its middle.
+    qreal zoom() const { return m_zoom; }
+    // Photos are cropped to the zoom. A video's frames go to the encoder
+    // as the camera gives them, so a video is never zoomed.
+    bool canZoom() const { return !m_videoMode; }
+    static constexpr qreal maxZoom = 5.0;
 
     // The main action: a photo, or starting and stopping a recording.
     Q_INVOKABLE void primaryAction();
@@ -101,6 +125,17 @@ public:
     Q_INVOKABLE void refocus();
     Q_INVOKABLE void setLocked(bool locked);
     Q_INVOKABLE void openLast();
+    Q_INVOKABLE void setZoom(qreal zoom);
+    // The window says whether it is wider than tall: with the sensor, that
+    // tells whether the desktop has turned the screen to follow the device.
+    Q_INVOKABLE void setWindowSideways(bool sideways);
+    // What the sensor says; also for the tests, which have none.
+    void setDeviceTurn(int turn);
+    // The turn of the screen that goes with a window's shape and a device's
+    // turn. A desktop that follows the device shows a sideways window when
+    // the device is; one that doesn't, or a computer with no sensor, leaves
+    // the window as it was.
+    static int screenTurnFor(bool sensor, bool sideways, int deviceTurn, int previous);
 
     // The ways the camera's video can be recorded.
     static QList<VideoQuality> qualitiesFor(const CameraInfo &camera);
@@ -117,6 +152,8 @@ signals:
     void problemChanged();
     void lastFileChanged();
     void controlsChanged();
+    void turnChanged();
+    void zoomChanged();
 
 private:
     void restart();
@@ -126,6 +163,7 @@ private:
     VideoQuality quality() const;
     void setProblem(const QString &problem, const QString &detail = QString());
     void applyControls();
+    void applyView();
     QSize previewSize() const;
 
     Places m_places;
@@ -142,6 +180,12 @@ private:
     bool m_autoFocus = true;
     int m_focusPosition = 128;
     bool m_locked = false;
+    DeviceOrientation m_orientation;
+    bool m_sensor = false;
+    bool m_sideways = false;
+    int m_deviceTurn = 0;
+    int m_screenTurn = 0;
+    qreal m_zoom = 1.0;
 
     bool m_recording = false;
     int m_quality = 0;
