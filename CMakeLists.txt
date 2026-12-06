@@ -10,6 +10,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+# The video file is written with FFmpeg's libraries, and the microphone is
+# heard through PipeWire.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(media REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libpipewire-0.3)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -18,7 +22,7 @@ list(REMOVE_ITEM omacam_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(omacam_core STATIC ${omacam_sources})
 target_include_directories(omacam_core PUBLIC src)
 target_link_libraries(omacam_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus PkgConfig::media)
 target_compile_options(omacam_core PUBLIC -Wall -Wextra)
 
 add_executable(omacam src/main.cpp src/resources.qrc)

@@ -1,12 +1,15 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QEventLoopLocker>
+#include <QHash>
 #include <QObject>
-#include <QProcess>
 #include <QSize>
 #include <QStringList>
 #include <QTimer>
 #include <QImage>
+
+#include <memory>
 
 #include "capture.h"
 
@@ -16,7 +19,21 @@ struct Places {
     QString devices = QStringLiteral("/dev");
     QString photos;
     QString videos;
-    QString ffmpeg = QStringLiteral("ffmpeg");
+    // Whether to look for the hardware video encoder; the tests say what
+    // there is instead.
+    bool probe = true;
+    // The encoder's device: videos are recorded through it, and without
+    // one there is no video mode.
+    QString encoder;
+};
+
+// One way a video can be recorded.
+struct VideoQuality {
+    QString label;
+    QSize size;
+    int rate = 30;
+    bool hevc = false;
+    int bitrate = 0;
 };
 
 class Backend : public QObject {
@@ -25,6 +42,9 @@ class Backend : public QObject {
     Q_PROPERTY(int camera READ camera NOTIFY cameraChanged)
     Q_PROPERTY(bool front READ front NOTIFY cameraChanged)
     Q_PROPERTY(bool videoMode READ videoMode NOTIFY videoModeChanged)
+    Q_PROPERTY(bool canRecord READ canRecord CONSTANT)
+    Q_PROPERTY(QStringList videoQualities READ videoQualities NOTIFY cameraChanged)
+    Q_PROPERTY(int videoQuality READ videoQuality NOTIFY videoQualityChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
     Q_PROPERTY(int recordedSeconds READ recordedSeconds NOTIFY recordedSecondsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
@@ -49,7 +69,10 @@ public:
     int camera() const { return m_camera; }
     bool front() const;
     bool videoMode() const { return m_videoMode; }
-    bool recording() const { return m_recorder != nullptr; }
+    bool canRecord() const { return !m_places.encoder.isEmpty(); }
+    bool recording() const { return m_recording; }
+    QStringList videoQualities() const;
+    int videoQuality() const { return m_quality; }
     int recordedSeconds() const { return m_recordedSeconds; }
     bool busy() const { return m_busy; }
     // "" when all is well, else "nocamera", "camera", or "recorder"; the
@@ -71,6 +94,7 @@ public:
     // From a rear camera to the front one and back.
     Q_INVOKABLE void flip();
     Q_INVOKABLE void setVideoMode(bool video);
+    Q_INVOKABLE void nextVideoQuality();
     Q_INVOKABLE void setExposureBias(int step);
     Q_INVOKABLE void setAutoFocus(bool automatic);
     Q_INVOKABLE void setFocusPosition(int position);
@@ -78,16 +102,15 @@ public:
     Q_INVOKABLE void setLocked(bool locked);
     Q_INVOKABLE void openLast();
 
-    // The ffmpeg command line that encodes raw NV12 frames from its standard
-    // input into file, turned upright, and mirrored like the preview when
-    // asked.
-    static QStringList recorderArguments(const QSize &size, int rotation, bool mirror, const QString &file);
+    // The ways the camera's video can be recorded.
+    static QList<VideoQuality> qualitiesFor(const CameraInfo &camera);
     static QString stampedName(const QString &prefix, const QString &suffix, const QDateTime &when);
 
 signals:
     void preview(const QImage &image);
     void cameraChanged();
     void videoModeChanged();
+    void videoQualityChanged();
     void recordingChanged();
     void recordedSecondsChanged();
     void busyChanged();
@@ -97,9 +120,10 @@ signals:
 
 private:
     void restart();
-    void onRaw(const RawFrame &frame);
     void startRecording();
     void stopRecording();
+    void onRecorded(const QString &file, int frames);
+    VideoQuality quality() const;
     void setProblem(const QString &problem, const QString &detail = QString());
     void applyControls();
     QSize previewSize() const;
@@ -119,7 +143,12 @@ private:
     int m_focusPosition = 128;
     bool m_locked = false;
 
-    QProcess *m_recorder = nullptr;
+    bool m_recording = false;
+    int m_quality = 0;
+    // Keeps the app alive until a recording that has stopped is on disk.
+    QHash<QString, std::shared_ptr<QEventLoopLocker>> m_finishingFiles;
+    // Recordings stopped and not yet finished on disk.
+    int m_finishing = 0;
     QString m_recordingFile;
     QElapsedTimer m_recordingClock;
     QTimer m_recordingTick;

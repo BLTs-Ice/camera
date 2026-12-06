@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -18,12 +19,13 @@ Backend::Backend(const Places &places, QObject *parent) : QObject(parent), m_pla
         m_places.videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + "/Omacam";
 
     m_cameras = findCameras(m_places.devices);
+    if (m_places.probe)
+        m_places.encoder = findEncoder(m_places.devices);
     if (m_cameras.isEmpty())
         m_problem = "nocamera";
 
-    qRegisterMetaType<RawFrame>();
     connect(&m_capture, &Capture::preview, this, &Backend::preview);
-    connect(&m_capture, &Capture::raw, this, &Backend::onRaw);
+    connect(&m_capture, &Capture::recorded, this, &Backend::onRecorded);
     connect(&m_capture, &Capture::photoSaved, this, [this](const QString &file) {
         m_lastFile = file;
         emit lastFileChanged();
@@ -50,13 +52,13 @@ Backend::Backend(const Places &places, QObject *parent) : QObject(parent), m_pla
 }
 
 Backend::~Backend() {
-    // A recording still running when the app goes is finished, not cut off:
-    // ffmpeg writes the file's index once its input ends.
-    QProcess *recorder = m_recorder;
+    // A recording still running when the app goes is finished, not cut off.
     stopRecording();
     m_capture.stop();
-    if (recorder && recorder->state() != QProcess::NotRunning)
-        recorder->waitForFinished(10000);
+    QElapsedTimer patience;
+    patience.start();
+    while (m_finishing > 0 && patience.elapsed() < 20000)
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
 }
 
 void Backend::start() {
@@ -80,7 +82,46 @@ bool Backend::front() const {
 QSize Backend::previewSize() const {
     // Video is recorded at the preview's size; a photo's preview has the
     // photo's 4:3 shape.
-    return m_videoMode ? QSize(1920, 1080) : QSize(1024, 768);
+    return m_videoMode ? quality().size : QSize(1024, 768);
+}
+
+QList<VideoQuality> Backend::qualitiesFor(const CameraInfo &camera) {
+    // iOS's rates: H.264 at 130 MB a minute for 1080p30, 175 MB for
+    // 1080p60 and 350 MB for 4K30; 4K60 only as HEVC, at 400 MB.
+    QList<VideoQuality> qualities{{"1080p 30", QSize(1920, 1080), 30, false, 17000000}};
+    if (camera.rateHd >= 60)
+        qualities << VideoQuality{"1080p 60", QSize(1920, 1080), 60, false, 23000000};
+    if (camera.rateUhd >= 30)
+        qualities << VideoQuality{"4K 30", QSize(3840, 2160), 30, false, 46000000};
+    if (camera.rateUhd >= 60)
+        qualities << VideoQuality{"4K 60", QSize(3840, 2160), 60, true, 54000000};
+    return qualities;
+}
+
+VideoQuality Backend::quality() const {
+    if (m_camera >= m_cameras.size())
+        return qualitiesFor(CameraInfo()).first();
+    const QList<VideoQuality> qualities = qualitiesFor(m_cameras[m_camera]);
+    return qualities.value(m_quality, qualities.first());
+}
+
+QStringList Backend::videoQualities() const {
+    QStringList labels;
+    if (m_camera < m_cameras.size()) {
+        for (const VideoQuality &quality : qualitiesFor(m_cameras[m_camera]))
+            labels << quality.label;
+    }
+    return labels;
+}
+
+void Backend::nextVideoQuality() {
+    const int count = videoQualities().size();
+    if (count < 2 || m_busy || recording())
+        return;
+    m_quality = (m_quality + 1) % count;
+    emit videoQualityChanged();
+    if (m_videoMode)
+        restart();
 }
 
 void Backend::restart() {
@@ -89,33 +130,15 @@ void Backend::restart() {
     stopRecording();
     m_capture.stop();
     setProblem(QString());
-    m_capture.begin(m_cameras[m_camera], previewSize());
+    m_capture.begin(m_cameras[m_camera], previewSize(), m_videoMode ? quality().rate : 30);
     applyControls();
-}
-
-void Backend::onRaw(const RawFrame &frame) {
-    if (!m_recorder || m_recorder->state() != QProcess::Running)
-        return;
-    // A recorder that falls two frames behind skips one; it stamps frames by
-    // arrival, so the video keeps its pace.
-    const qint64 width = frame.size.width();
-    const qint64 height = frame.size.height();
-    if (m_recorder->bytesToWrite() > width * height * 3)
-        return;
-    // ffmpeg takes the lines packed, without the padding the camera's can carry.
-    if (frame.stride == width) {
-        m_recorder->write(frame.data.constData(), width * height * 3 / 2);
-    } else {
-        for (qint64 line = 0; line < height * 3 / 2; ++line)
-            m_recorder->write(frame.data.constData() + frame.stride * line, width);
-    }
 }
 
 void Backend::primaryAction() {
     if (m_cameras.isEmpty() || !m_problem.isEmpty() || m_busy)
         return;
     if (m_videoMode) {
-        if (m_recorder)
+        if (recording())
             stopRecording();
         else
             startRecording();
@@ -134,87 +157,61 @@ QString Backend::stampedName(const QString &prefix, const QString &suffix, const
     return QString("%1_%2.%3").arg(prefix, when.toString("yyyyMMdd_HHmmss"), suffix);
 }
 
-QStringList Backend::recorderArguments(const QSize &size, int rotation, bool mirror, const QString &file) {
-    QStringList arguments{"-hide_banner", "-loglevel", "error", "-y",
-        "-f", "rawvideo", "-pixel_format", "nv12",
-        "-video_size", QString("%1x%2").arg(size.width()).arg(size.height()),
-        // Frames are stamped as they arrive, so a dropped one doesn't speed
-        // the video up.
-        "-use_wallclock_as_timestamps", "1"};
-    // The turn is written into the file rather than done to every frame,
-    // which the phone's processor has no time for. ffmpeg counts it
-    // counter-clockwise.
-    if (rotation)
-        arguments << "-display_rotation" << QString::number(-rotation);
-    arguments << "-i" << "pipe:0";
-    // The mirror is done to the frames as stored, before the player turns
-    // them: left to right on screen is top to bottom in a frame that lies
-    // on its side.
-    if (mirror)
-        arguments << "-vf" << ((rotation == 90 || rotation == 270) ? "vflip" : "hflip");
-    arguments
-              // The fastest preset is what the phone can encode as it records;
-              // the rate cap keeps a noisy indoor scene from filling the disk.
-              << "-c:v" << "libx264" << "-preset" << "ultrafast" << "-crf" << "25"
-              << "-maxrate" << "12M" << "-bufsize" << "24M"
-              << "-pix_fmt" << "yuv420p" << "-movflags" << "+faststart" << file;
-    return arguments;
-}
-
 void Backend::startRecording() {
+    if (!canRecord())
+        return;
     if (!QDir().mkpath(m_places.videos)) {
         setProblem("recorder", m_places.videos);
         return;
     }
     m_recordingFile = m_places.videos + "/" + stampedName("VID", "mp4", QDateTime::currentDateTime());
-    m_recorder = new QProcess(this);
-    m_recorder->setProcessChannelMode(QProcess::ForwardedErrorChannel);
-    connect(m_recorder, &QProcess::errorOccurred, this, [this, recorder = m_recorder](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart && recorder == m_recorder) {
-            stopRecording();
-            setProblem("recorder", m_places.ffmpeg);
-        }
-    });
-    m_recorder->start(m_places.ffmpeg, recorderArguments(previewSize(), m_cameras[m_camera].rotation, m_cameras[m_camera].front, m_recordingFile));
+    // The camera's frames go to the encoder as they are, and its pictures
+    // and the microphone's sound are written into the file together, as
+    // they come.
+    const VideoQuality chosen = quality();
+    m_recording = true;
+    m_capture.record({m_places.encoder, m_recordingFile, chosen.hevc, chosen.bitrate, true});
     m_recordedSeconds = 0;
     emit recordedSecondsChanged();
     m_recordingClock.start();
     m_recordingTick.start();
-    m_capture.setRecording(true);
     emit recordingChanged();
 }
 
-void Backend::stopRecording() {
-    if (!m_recorder)
+void Backend::onRecorded(const QString &file, int frames) {
+    // An encoder that gave up ends the recording by itself.
+    if (m_recording && file == m_recordingFile)
+        stopRecording();
+    if (!m_finishingFiles.remove(file))
         return;
-    QProcess *recorder = m_recorder;
-    const QString file = m_recordingFile;
-    m_recorder = nullptr;
-    m_capture.setRecording(false);
+    --m_finishing;
+    if (frames > 0) {
+        m_lastFile = file;
+        emit lastFileChanged();
+    } else if (m_problem.isEmpty()) {
+        setProblem("recorder", file);
+    }
+}
+
+void Backend::stopRecording() {
+    if (!m_recording)
+        return;
+    m_recording = false;
     m_recordingTick.stop();
     emit recordingChanged();
-    // ffmpeg finishes the file once its input ends, which can outlast the
+    // The file is finished on the camera's thread, which can outlast the
     // window: the app stays alive until it has.
-    auto alive = std::make_shared<QEventLoopLocker>();
-    connect(recorder, &QProcess::finished, this, [this, recorder, file, alive](int code, QProcess::ExitStatus status) {
-        recorder->deleteLater();
-        if (status == QProcess::NormalExit && code == 0 && QFile::exists(file)) {
-            m_lastFile = file;
-            emit lastFileChanged();
-        } else if (m_problem.isEmpty()) {
-            setProblem("recorder", file);
-        }
-    });
-    if (recorder->state() == QProcess::NotRunning)
-        recorder->deleteLater();
-    else
-        recorder->closeWriteChannel();
+    ++m_finishing;
+    m_finishingFiles.insert(m_recordingFile, std::make_shared<QEventLoopLocker>());
+    m_capture.finish();
 }
 
 void Backend::selectCamera(int index) {
     if (index < 0 || index >= m_cameras.size() || index == m_camera || m_busy)
         return;
     m_camera = index;
+    m_quality = 0;
+    emit videoQualityChanged();
     // Each camera has its own controls, and starts from its defaults.
     m_exposureBias = 6;
     m_autoFocus = true;
@@ -239,7 +236,7 @@ void Backend::flip() {
 }
 
 void Backend::setVideoMode(bool video) {
-    if (video == m_videoMode || m_busy)
+    if (video == m_videoMode || m_busy || (video && !canRecord()))
         return;
     stopRecording();
     m_videoMode = video;

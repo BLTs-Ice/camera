@@ -1,3 +1,15 @@
+#include "recorder.h"
+
+#include <cmath>
+#include <vector>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/display.h>
+#include <libavutil/opt.h>
+}
+
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -177,6 +189,9 @@ private slots:
     // A directory with no video devices in it, and nowhere real to save.
     static Places emptyPlaces(const QTemporaryDir &dir) {
         Places places;
+        places.probe = false;
+        // An encoder to record with, as on the phone.
+        places.encoder = dir.path() + "/dev/video9";
         places.devices = dir.path() + "/dev";
         places.photos = dir.path() + "/photos";
         places.videos = dir.path() + "/videos";
@@ -272,21 +287,214 @@ private slots:
         QCOMPARE(Backend::stampedName("IMG", "jpg", when), QString("IMG_20261205_170409.jpg"));
     }
 
-    void theRecorderTurnsTheVideoUpright() {
-        const QStringList turned = Backend::recorderArguments(QSize(1920, 1080), 90, false, "/tmp/out.mp4");
-        QCOMPARE(turned.value(turned.indexOf("-video_size") + 1), QString("1920x1080"));
-        QCOMPARE(turned.value(turned.indexOf("-display_rotation") + 1), QString("-90"));
-        // Input options come before the input they describe.
-        QVERIFY(turned.indexOf("-display_rotation") < turned.indexOf("-i"));
-        QCOMPARE(turned.last(), QString("/tmp/out.mp4"));
-        QVERIFY(!turned.contains("-vf"));
-        QVERIFY(!Backend::recorderArguments(QSize(1280, 720), 0, false, "x.mp4").contains("-display_rotation"));
-        // A front camera's video is mirrored like its preview: on a frame
-        // that lies on its side, that is a flip top to bottom.
-        const QStringList selfie = Backend::recorderArguments(QSize(1920, 1080), 90, true, "x.mp4");
-        QCOMPARE(selfie.value(selfie.indexOf("-vf") + 1), QString("vflip"));
-        const QStringList flat = Backend::recorderArguments(QSize(1920, 1080), 0, true, "x.mp4");
-        QCOMPARE(flat.value(flat.indexOf("-vf") + 1), QString("hflip"));
+    void videoQualitiesFollowTheCamera() {
+        CameraInfo camera;
+        camera.rateHd = 60;
+        camera.rateUhd = 60;
+        const QList<VideoQuality> all = Backend::qualitiesFor(camera);
+        QCOMPARE(all.size(), 4);
+        QCOMPARE(all.last().size, QSize(3840, 2160));
+        QCOMPARE(all.last().rate, 60);
+        // 4K at 60 is HEVC, as on iOS; the others H.264.
+        QVERIFY(all.last().hevc);
+        QVERIFY(!all[2].hevc);
+        camera.rateUhd = 30;
+        QCOMPARE(Backend::qualitiesFor(camera).size(), 3);
+        camera.rateUhd = 0;
+        camera.rateHd = 30;
+        QCOMPARE(Backend::qualitiesFor(camera).size(), 1);
+    }
+
+    void theRecorderWritesPicturesAndSoundTogether() {
+        // Pictures from a software encoder stand in for the phone's.
+        const AVCodec *codec = avcodec_find_encoder_by_name("libx264");
+        if (!codec)
+            QSKIP("no libx264 to make pictures with");
+        AVCodecContext *encoder = avcodec_alloc_context3(codec);
+        encoder->width = 64;
+        encoder->height = 48;
+        encoder->pix_fmt = AV_PIX_FMT_YUV420P;
+        encoder->time_base = AVRational{1, 30};
+        encoder->gop_size = 10;
+        encoder->max_b_frames = 0;
+        av_opt_set(encoder->priv_data, "preset", "ultrafast", 0);
+        av_opt_set(encoder->priv_data, "tune", "zerolatency", 0);
+        QVERIFY(avcodec_open2(encoder, codec, nullptr) >= 0);
+
+        QTemporaryDir dir;
+        const QString file = dir.path() + "/out.mp4";
+        Recorder recorder;
+        QVERIFY(recorder.begin({file, QSize(64, 48), 30, false, 90, true}));
+        // The clock starts anywhere: the file's time starts at the first
+        // picture. Sound comes in from half a second before it.
+        const qint64 origin = 5000000000;
+        std::vector<float> tone(441);
+        for (size_t i = 0; i < tone.size(); ++i)
+            tone[i] = 0.2f * float(std::sin(2 * M_PI * 440 * double(i) / Recorder::soundRate));
+        for (int block = -50; block < 200; ++block)
+            recorder.sound(tone.data(), tone.size(), origin + qint64(block) * 10000);
+        AVFrame *frame = av_frame_alloc();
+        AVPacket *packet = av_packet_alloc();
+        for (int i = 0; i < 60; ++i) {
+            frame->format = AV_PIX_FMT_YUV420P;
+            frame->width = 64;
+            frame->height = 48;
+            QVERIFY(av_frame_get_buffer(frame, 0) >= 0);
+            memset(frame->data[0], 16 + i * 3, size_t(frame->linesize[0]) * 48);
+            memset(frame->data[1], 128, size_t(frame->linesize[1]) * 24);
+            memset(frame->data[2], 128, size_t(frame->linesize[2]) * 24);
+            frame->pts = i;
+            QVERIFY(avcodec_send_frame(encoder, frame) >= 0);
+            av_frame_unref(frame);
+            while (avcodec_receive_packet(encoder, packet) == 0) {
+                recorder.video(packet->data, size_t(packet->size), origin + packet->pts * 1000000 / 30,
+                               packet->flags & AV_PKT_FLAG_KEY);
+                av_packet_unref(packet);
+            }
+            recorder.pump();
+        }
+        QCOMPARE(recorder.frames(), 60);
+        QVERIFY(recorder.end());
+        avcodec_free_context(&encoder);
+        av_frame_free(&frame);
+
+        // Read back: an ordinary MP4 with both, the sound beginning with
+        // the first picture and ending with the last, and the turn
+        // written in.
+        AVFormatContext *in = nullptr;
+        QVERIFY(avformat_open_input(&in, file.toLocal8Bit().constData(), nullptr, nullptr) >= 0);
+        QVERIFY(avformat_find_stream_info(in, nullptr) >= 0);
+        QCOMPARE(in->nb_streams, 2u);
+        const AVStream *pictures = in->streams[0];
+        const AVStream *sounds = in->streams[1];
+        QCOMPARE(pictures->codecpar->codec_id, AV_CODEC_ID_H264);
+        QCOMPARE(sounds->codecpar->codec_id, AV_CODEC_ID_AAC);
+        QCOMPARE(sounds->codecpar->sample_rate, 44100);
+        QCOMPARE(pictures->nb_frames, 60);
+        const double pictureSeconds = pictures->duration * av_q2d(pictures->time_base);
+        const double soundSeconds = sounds->duration * av_q2d(sounds->time_base);
+        QVERIFY2(qAbs(pictureSeconds - 2.0) < 0.05, qPrintable(QString::number(pictureSeconds)));
+        QVERIFY2(qAbs(soundSeconds - 2.0) < 0.1, qPrintable(QString::number(soundSeconds)));
+        const AVPacketSideData *turn = av_packet_side_data_get(pictures->codecpar->coded_side_data,
+                                                               pictures->codecpar->nb_coded_side_data,
+                                                               AV_PKT_DATA_DISPLAYMATRIX);
+        QVERIFY(turn);
+        QCOMPARE(qRound(av_display_rotation_get(reinterpret_cast<const int32_t *>(turn->data))), -90);
+        QCOMPARE(pictures->codecpar->color_range, AVCOL_RANGE_JPEG);
+        // The first picture is at the file's beginning, and so is the sound.
+        int seen = 0;
+        while (av_read_frame(in, packet) == 0 && seen < 2) {
+            if (packet->pts * av_q2d(in->streams[packet->stream_index]->time_base) < 0.05)
+                ++seen;
+            av_packet_unref(packet);
+        }
+        QCOMPARE(seen, 2);
+        av_packet_free(&packet);
+        avformat_close_input(&in);
+    }
+
+    void theSoundKeepsItsPlace_data() {
+        QTest::addColumn<int>("leadMs");
+        QTest::newRow("sound from before the first picture") << -500;
+        QTest::newRow("sound from after the first picture") << 50;
+    }
+
+    void theSoundKeepsItsPlace() {
+        QFETCH(int, leadMs);
+        const AVCodec *codec = avcodec_find_encoder_by_name("libx264");
+        if (!codec)
+            QSKIP("no libx264 to make pictures with");
+        AVCodecContext *encoder = avcodec_alloc_context3(codec);
+        encoder->width = 64;
+        encoder->height = 48;
+        encoder->pix_fmt = AV_PIX_FMT_YUV420P;
+        encoder->time_base = AVRational{1, 30};
+        encoder->gop_size = 10;
+        encoder->max_b_frames = 0;
+        av_opt_set(encoder->priv_data, "preset", "ultrafast", 0);
+        av_opt_set(encoder->priv_data, "tune", "zerolatency", 0);
+        QVERIFY(avcodec_open2(encoder, codec, nullptr) >= 0);
+
+        QTemporaryDir dir;
+        const QString file = dir.path() + "/out.mp4";
+        Recorder recorder;
+        QVERIFY(recorder.begin({file, QSize(64, 48), 30, false, 0, true}));
+        // Silence, but for a clap one second after the first picture.
+        const qint64 origin = 7000000000;
+        const int clapAt = Recorder::soundRate;
+        const int first = leadMs * Recorder::soundRate / 1000;
+        std::vector<float> block(441);
+        for (int at = first; at < 2 * Recorder::soundRate; at += int(block.size())) {
+            for (size_t i = 0; i < block.size(); ++i) {
+                const int sample = at + int(i);
+                block[i] = sample >= clapAt && sample < clapAt + 2205 ? ((sample / 20) % 2 ? 0.8f : -0.8f) : 0.0f;
+            }
+            recorder.sound(block.data(), block.size(), origin + qint64(at) * 1000000 / Recorder::soundRate);
+        }
+        AVFrame *frame = av_frame_alloc();
+        AVPacket *packet = av_packet_alloc();
+        for (int i = 0; i < 60; ++i) {
+            frame->format = AV_PIX_FMT_YUV420P;
+            frame->width = 64;
+            frame->height = 48;
+            QVERIFY(av_frame_get_buffer(frame, 0) >= 0);
+            memset(frame->data[0], 16 + i * 3, size_t(frame->linesize[0]) * 48);
+            memset(frame->data[1], 128, size_t(frame->linesize[1]) * 24);
+            memset(frame->data[2], 128, size_t(frame->linesize[2]) * 24);
+            frame->pts = i;
+            QVERIFY(avcodec_send_frame(encoder, frame) >= 0);
+            av_frame_unref(frame);
+            while (avcodec_receive_packet(encoder, packet) == 0) {
+                recorder.video(packet->data, size_t(packet->size), origin + packet->pts * 1000000 / 30,
+                               packet->flags & AV_PKT_FLAG_KEY);
+                av_packet_unref(packet);
+            }
+            recorder.pump();
+        }
+        QVERIFY(recorder.end());
+        avcodec_free_context(&encoder);
+
+        // Played back, the sound runs on from the file's beginning without
+        // a hole, and the clap is where it was made.
+        AVFormatContext *in = nullptr;
+        QVERIFY(avformat_open_input(&in, file.toLocal8Bit().constData(), nullptr, nullptr) >= 0);
+        QVERIFY(avformat_find_stream_info(in, nullptr) >= 0);
+        const int sounds = av_find_best_stream(in, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        QVERIFY(sounds >= 0);
+        const AVCodec *reader = avcodec_find_decoder(in->streams[sounds]->codecpar->codec_id);
+        AVCodecContext *decoder = avcodec_alloc_context3(reader);
+        QVERIFY(avcodec_parameters_to_context(decoder, in->streams[sounds]->codecpar) >= 0);
+        decoder->pkt_timebase = in->streams[sounds]->time_base;
+        QVERIFY(avcodec_open2(decoder, reader, nullptr) >= 0);
+        qint64 next = 0;
+        qint64 clap = -1;
+        bool more = true;
+        while (more) {
+            more = av_read_frame(in, packet) == 0;
+            if (more && packet->stream_index != sounds) {
+                av_packet_unref(packet);
+                continue;
+            }
+            avcodec_send_packet(decoder, more ? packet : nullptr);
+            av_packet_unref(packet);
+            while (avcodec_receive_frame(decoder, frame) == 0) {
+                const qint64 at = av_rescale_q(frame->pts, in->streams[sounds]->time_base,
+                                               AVRational{1, Recorder::soundRate});
+                QCOMPARE(at, next);
+                next = at + frame->nb_samples;
+                const float *samples = reinterpret_cast<const float *>(frame->data[0]);
+                for (int i = 0; i < frame->nb_samples && clap < 0; ++i) {
+                    if (qAbs(samples[i]) > 0.3f)
+                        clap = at + i;
+                }
+                av_frame_unref(frame);
+            }
+        }
+        QVERIFY2(qAbs(clap - clapAt) < Recorder::soundRate / 500, qPrintable(QString::number(clap)));
+        avcodec_free_context(&decoder);
+        av_frame_free(&frame);
+        av_packet_free(&packet);
+        avformat_close_input(&in);
     }
 
     void themeFallsBack() {

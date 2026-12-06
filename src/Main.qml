@@ -134,6 +134,14 @@ ApplicationWindow {
                     font.pixelSize: 18
                     font.bold: true
                 }
+                // The video's size and rate; a tap takes the next.
+                Chip {
+                    objectName: "videoQuality"
+                    visible: backend.videoMode && !backend.recording && backend.videoQualities.length > 1
+                    text: backend.videoQualities[backend.videoQuality] || ""
+                    on: true
+                    onTapped: backend.nextVideoQuality()
+                }
                 Item { Layout.fillWidth: true }
                 Label {
                     objectName: "lockLabel"
@@ -241,6 +249,8 @@ ApplicationWindow {
                     }
                     Label {
                         objectName: "videoMode"
+                        // Videos need the hardware encoder.
+                        visible: backend.canRecord
                         text: qsTr("Video")
                         font.bold: backend.videoMode
                         color: backend.videoMode ? theme.accent : theme.foreground
