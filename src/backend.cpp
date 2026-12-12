@@ -20,7 +20,7 @@ Backend::Backend(const Places &places, QObject *parent)
     if (m_places.videos.isEmpty())
         m_places.videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + "/Camera";
 
-    m_cameras = findCameras(m_places.devices);
+    m_cameras = m_places.standIns.isEmpty() ? findCameras(m_places.devices) : m_places.standIns;
     if (m_places.probe)
         m_places.encoder = findEncoder(m_places.devices);
     if (m_cameras.isEmpty())
@@ -197,6 +197,9 @@ void Backend::restart() {
     setZoom(1.0);
     cameraZooms(100);
     applyView();
+    // A stand-in has no device to open.
+    if (m_cameras[m_camera].path.isEmpty())
+        return;
     m_capture.begin(m_cameras[m_camera], previewSize(), m_videoMode ? quality().rate : 30, m_videoMode);
     applyControls();
 }

@@ -28,6 +28,9 @@ struct Places {
     QString encoder;
     // Whether to ask the accelerometer how the device is held.
     bool sensor = true;
+    // Cameras to show in place of looking for any: stand-ins with no device
+    // behind them, for a look at the window where there is no camera.
+    QList<CameraInfo> standIns;
 };
 
 // One way a video can be recorded.

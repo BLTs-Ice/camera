@@ -205,6 +205,25 @@ private slots:
         return places;
     }
 
+    void standInCamerasAreListedWithoutADevice() {
+        QTemporaryDir dir;
+        Places places = emptyPlaces(dir);
+        for (const char *name : {"Rear camera", "Front camera"}) {
+            CameraInfo camera;
+            camera.name = QString::fromLatin1(name);
+            camera.front = camera.name.startsWith("Front");
+            places.standIns << camera;
+        }
+        Backend backend(places);
+        QCOMPARE(backend.cameras(), QStringList({"Rear camera", "Front camera"}));
+        QCOMPARE(backend.problem(), QString());
+        // Starting and switching open nothing, so nothing can fail.
+        backend.start();
+        backend.flip();
+        QVERIFY(backend.front());
+        QCOMPARE(backend.problem(), QString());
+    }
+
     void withoutACameraItSaysSo() {
         QTemporaryDir dir;
         Backend backend(emptyPlaces(dir));

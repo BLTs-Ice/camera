@@ -97,6 +97,14 @@ int main(int argc, char *argv[]) {
     QTemporaryDir nowhere;
     if (qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT") && qEnvironmentVariableIsSet("CAMERA_LOOK_PICTURE")) {
         places.devices = nowhere.path();
+        // It shows a phone's three lenses instead.
+        for (const char *name : {"Rear camera", "Telephoto camera", "Front camera"}) {
+            CameraInfo camera;
+            camera.name = QString::fromLatin1(name);
+            camera.front = camera.name.startsWith("Front");
+            camera.largest = QSize(4032, 3024);
+            places.standIns << camera;
+        }
         places.probe = false;
         places.encoder = nowhere.path() + "/encoder";
         places.sensor = false;
