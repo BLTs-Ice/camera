@@ -48,6 +48,12 @@ so a video keeps the screen's width and its top lies under the desktop's bar.
 `camera --help` and `camera --version` answer without a display. There is
 nothing else to drive from the command line: the app needs its cameras.
 
+## Language
+
+Camera includes eight languages. Choose [English](src/i18n/en.json), [French](src/i18n/fr.json), [German](src/i18n/de.json), [Italian](src/i18n/it.json), [Portuguese](src/i18n/pt.json), [Russian](src/i18n/ru.json), [Spanish (Mexico)](src/i18n/es-MX.json) or [Turkish](src/i18n/tr.json) in Omarchy. The app follows `~/.config/omarchy/language` and falls back to English.
+
+To add a language, place the translated JSON in [src/i18n](src/i18n) and register it in [resources.qrc](src/resources.qrc). Preserve placeholders. Run the catalog tests before submitting a change.
+
 ## Building
 
 ```sh

@@ -453,11 +453,18 @@ ApplicationWindow {
 
                     Label {
                         Layout.preferredWidth: 64
+                        Layout.alignment: Qt.AlignTop
                         text: modelData.keys
                         color: theme.accent
                         font.bold: true
                     }
-                    Label { text: modelData.action }
+                    // A long translation wraps rather than running off a
+                    // phone's narrow window.
+                    Label {
+                        Layout.maximumWidth: Math.max(120, win.width - 64 - 24 - 2 * help.padding - 32)
+                        text: modelData.action
+                        wrapMode: Text.Wrap
+                    }
                 }
             }
         }
