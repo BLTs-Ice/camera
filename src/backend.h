@@ -62,7 +62,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool handheld READ handheld NOTIFY turnChanged)
     Q_PROPERTY(int screenTurn READ screenTurn NOTIFY turnChanged)
     Q_PROPERTY(qreal zoom READ zoom NOTIFY zoomChanged)
-    Q_PROPERTY(bool canZoom READ canZoom NOTIFY videoModeChanged)
+    Q_PROPERTY(bool canZoom READ canZoom NOTIFY zoomRangeChanged)
 
 public:
     explicit Backend(const Places &places = Places(), QObject *parent = nullptr);
@@ -106,9 +106,13 @@ public:
     // 1 shows all the camera sees; more crops to its middle.
     qreal zoom() const { return m_zoom; }
     // Photos are cropped to the zoom. A video's frames go to the encoder
-    // as the camera gives them, so a video is never zoomed.
-    bool canZoom() const { return !m_videoMode; }
+    // as the camera gives them, so a video is zoomed as far as the camera
+    // zooms them itself, which may be not at all.
+    qreal topZoom() const { return m_videoMode ? m_videoZoom : maxZoom; }
+    bool canZoom() const { return topZoom() > 1.0; }
     static constexpr qreal maxZoom = 5.0;
+    // The camera's word on how far it zooms the stream that began, in percent.
+    void cameraZooms(int percent);
 
     // The main action: a photo, or starting and stopping a recording.
     Q_INVOKABLE void primaryAction();
@@ -154,6 +158,7 @@ signals:
     void controlsChanged();
     void turnChanged();
     void zoomChanged();
+    void zoomRangeChanged();
 
 private:
     void restart();
@@ -173,6 +178,11 @@ private:
     int m_camera = 0;
     bool m_videoMode = false;
     bool m_busy = false;
+    // Photos taken and not yet written, and the last photo's name, which
+    // the next one within the same second must not take.
+    int m_unsaved = 0;
+    QString m_lastStamp;
+    int m_sameStamp = 0;
     QString m_problem;
     QString m_problemDetail;
     QString m_lastFile;
@@ -186,6 +196,7 @@ private:
     int m_deviceTurn = 0;
     int m_screenTurn = 0;
     qreal m_zoom = 1.0;
+    qreal m_videoZoom = 1.0;
 
     bool m_recording = false;
     int m_quality = 0;

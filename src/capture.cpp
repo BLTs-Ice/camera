@@ -34,6 +34,10 @@ QString errnoText(const char *what) {
 
 } // namespace
 
+int cameraZoom(int percent, int top) {
+    return qBound(100, percent, qMax(100, top));
+}
+
 QRect zoomedPart(const QSize &size, int percent) {
     percent = qMax(100, percent);
     const int width = qMax(2, int(qint64(size.width()) * 100 / percent) & ~1);
@@ -146,6 +150,16 @@ void allowUhd(int fd, bool allow) {
         xioctl(fd, VIDIOC_S_CTRL, &control);
 }
 
+// A driver may keep video scaled from the whole sensor, which leaves room to
+// zoom, behind a control: the frames are noisier in the dark.
+void allowUnbinned(int fd, bool allow) {
+    v4l2_control control{};
+    control.id = controlNamed(fd, "Unbinned Video");
+    control.value = allow;
+    if (control.id)
+        xioctl(fd, VIDIOC_S_CTRL, &control);
+}
+
 // The most frames a second the camera gives at a size, up to 60: what a
 // video is recorded at, not slow motion.
 int topRate(int fd, int width, int height) {
@@ -232,6 +246,31 @@ QList<CameraInfo> findCameras(const QString &devDir) {
         }
         ::close(fd);
     }
+    // A camera's photos may come from a device of their own, named after it,
+    // that is read from and doesn't stream.
+    for (const QString &name : names) {
+        const QString path = QDir(devDir).filePath(name);
+        const int fd = ::open(path.toLocal8Bit().constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        v4l2_capability cap{};
+        v4l2_format format{};
+        format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        if (xioctl(fd, VIDIOC_QUERYCAP, &cap) == 0 && (cap.device_caps & V4L2_CAP_VIDEO_CAPTURE)
+            && (cap.device_caps & V4L2_CAP_READWRITE) && !(cap.device_caps & V4L2_CAP_STREAMING)
+            && xioctl(fd, VIDIOC_G_FMT, &format) == 0 && format.fmt.pix.pixelformat == V4L2_PIX_FMT_NV12) {
+            const QString card = QString::fromUtf8(reinterpret_cast<const char *>(cap.card));
+            for (CameraInfo &camera : cameras) {
+                if (card != camera.name + " stills")
+                    continue;
+                camera.stills = path;
+                camera.stillSize = QSize(format.fmt.pix.width, format.fmt.pix.height);
+                camera.stillStride = int(format.fmt.pix.bytesperline);
+                camera.stillBytes = int(format.fmt.pix.sizeimage);
+            }
+        }
+        ::close(fd);
+    }
     return cameras;
 }
 
@@ -276,6 +315,9 @@ struct Capture::Stream {
     };
     QList<Buffer> buffers;
     bool streaming = false;
+    // How far the camera zooms this stream, and how far it is zoomed.
+    int zoomTop = 100;
+    int zoomSet = 100;
 };
 
 struct Capture::Encoder {
@@ -298,8 +340,11 @@ struct Capture::Encoder {
     }
 };
 
-void Capture::begin(const CameraInfo &camera, const QSize &preview, int rate) {
+void Capture::begin(const CameraInfo &camera, const QSize &preview, int rate, bool video) {
     stop();
+    // One photo is written at a time: each is held as it came off the sensor.
+    m_savers.setMaxThreadCount(1);
+    m_video = video;
     m_camera = camera;
     m_preview = preview;
     m_rate = rate;
@@ -313,6 +358,42 @@ void Capture::begin(const CameraInfo &camera, const QSize &preview, int rate) {
 void Capture::stop() {
     m_stop = true;
     wait();
+    m_savers.waitForDone();
+}
+
+bool Capture::readStill(RawFrame *out) {
+    if (m_camera.stills.isEmpty() || m_camera.stillBytes <= 0)
+        return false;
+    const int fd = ::open(m_camera.stills.toLocal8Bit().constData(), O_RDWR | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    out->data.resize(m_camera.stillBytes);
+    ssize_t got;
+    do {
+        got = ::read(fd, out->data.data(), size_t(out->data.size()));
+    } while (got < 0 && errno == EINTR);
+    ::close(fd);
+    out->size = m_camera.stillSize;
+    out->stride = m_camera.stillStride;
+    return got == m_camera.stillBytes;
+}
+
+void Capture::savePhoto(const RawFrame &still, const QString &photoFile) {
+    // A front camera's photo is kept as the preview showed it, mirrored, so
+    // what was framed is what is saved.
+    const QImage image = toImage(reinterpret_cast<const uchar *>(still.data.constData()), still.size, still.stride,
+                                 uprightTurn(m_camera, m_fileTurn), m_camera.front, 1,
+                                 zoomedPart(still.size, m_zoom));
+    // Written beside the target and renamed, so a photo is never left half
+    // written.
+    QSaveFile file(photoFile);
+    file.setDirectWriteFallback(false);
+    QImageWriter writer(&file, "jpeg");
+    writer.setQuality(92);
+    if (!image.isNull() && file.open(QIODevice::WriteOnly) && writer.write(image) && file.commit())
+        emit photoSaved(photoFile);
+    else
+        emit failed(file.error() != QFileDevice::NoError ? file.errorString() : writer.errorString());
 }
 
 void Capture::record(const DirectRecording &recording) {
@@ -345,6 +426,15 @@ bool Capture::open(Stream &stream, const QSize &size, int rate, QString *error) 
         return false;
     }
     allowUhd(stream.fd, size.width() > 1920 && size.height() == size.width() * 9 / 16);
+    // Video zooms in the whole sensor's picture, and a camera gives its
+    // photos while it streams only from there.
+    allowUnbinned(stream.fd, m_video || !m_camera.stills.isEmpty());
+    // A stream starts with all the camera sees, whatever the last one or
+    // another program left the zoom at.
+    v4l2_control unzoomed{};
+    unzoomed.id = V4L2_CID_ZOOM_ABSOLUTE;
+    unzoomed.value = 100;
+    xioctl(stream.fd, VIDIOC_S_CTRL, &unzoomed);
     v4l2_format format{};
     format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     format.fmt.pix.width = size.width();
@@ -407,6 +497,11 @@ bool Capture::open(Stream &stream, const QSize &size, int rate, QString *error) 
         return false;
     }
     stream.streaming = true;
+    // The driver knows how far a stream zooms once it runs.
+    v4l2_queryctrl zoom{};
+    zoom.id = V4L2_CID_ZOOM_ABSOLUTE;
+    if (m_video && xioctl(stream.fd, VIDIOC_QUERYCTRL, &zoom) == 0 && zoom.minimum == 100)
+        stream.zoomTop = qMax(100, zoom.maximum);
     return true;
 }
 
@@ -414,6 +509,14 @@ void Capture::close(Stream &stream) {
     if (stream.fd >= 0 && stream.streaming) {
         int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         xioctl(stream.fd, VIDIOC_STREAMOFF, &type);
+    }
+    if (stream.fd >= 0) {
+        // The camera is left as other programs expect to find it.
+        v4l2_control unzoomed{};
+        unzoomed.id = V4L2_CID_ZOOM_ABSOLUTE;
+        unzoomed.value = 100;
+        xioctl(stream.fd, VIDIOC_S_CTRL, &unzoomed);
+        allowUnbinned(stream.fd, false);
     }
     for (const Stream::Buffer &buffer : std::as_const(stream.buffers)) {
         munmap(buffer.start, buffer.length);
@@ -632,6 +735,7 @@ void Capture::run() {
         emit failed(error);
         return;
     }
+    emit zoomRange(stream.zoomTop);
     // Ends a recording that is still running, waiting for the encoder's
     // last pictures: before the camera's buffers go.
     auto endRecording = [&] {
@@ -665,6 +769,13 @@ void Capture::run() {
             m_requested = m_finish = false;
         }
         if (!photoFile.isEmpty()) {
+            // A camera that gives its photos while it streams is read, and
+            // the photo written while the preview goes on.
+            if (RawFrame still; readStill(&still)) {
+                emit photoTaken();
+                m_savers.start([this, still, photoFile] { savePhoto(still, photoFile); });
+                continue;
+            }
             // The sensor's full size needs its own stream: stop the preview,
             // let exposure settle over a few frames, keep one, and go back.
             endRecording();
@@ -696,21 +807,7 @@ void Capture::run() {
             }
             close(stream);
             if (got) {
-                // A front camera's photo is kept as the preview showed it,
-                // mirrored, so what was framed is what is saved.
-                const QImage image = toImage(reinterpret_cast<const uchar *>(still.data.constData()), still.size,
-                                             still.stride, uprightTurn(m_camera, m_fileTurn), m_camera.front, 1,
-                                             zoomedPart(still.size, m_zoom));
-                // Written beside the target and renamed, so a photo is never
-                // left half written.
-                QSaveFile file(photoFile);
-                file.setDirectWriteFallback(false);
-                QImageWriter writer(&file, "jpeg");
-                writer.setQuality(92);
-                if (!image.isNull() && file.open(QIODevice::WriteOnly) && writer.write(image) && file.commit())
-                    emit photoSaved(photoFile);
-                else
-                    emit failed(file.error() != QFileDevice::NoError ? file.errorString() : writer.errorString());
+                savePhoto(still, photoFile);
             } else {
                 emit failed(error.isEmpty() ? QStringLiteral("no frame") : error);
             }
@@ -722,8 +819,17 @@ void Capture::run() {
                 emit failed(error);
                 return;
             }
+            emit zoomRange(stream.zoomTop);
             quiet = monotonic();
             continue;
+        }
+        const int zoomed = cameraZoom(m_zoom, stream.zoomTop);
+        if (zoomed != stream.zoomSet) {
+            v4l2_control control{};
+            control.id = V4L2_CID_ZOOM_ABSOLUTE;
+            control.value = zoomed;
+            xioctl(stream.fd, VIDIOC_S_CTRL, &control);
+            stream.zoomSet = zoomed;
         }
         if (requested) {
             endRecording();
@@ -762,7 +868,7 @@ void Capture::run() {
             // GPU.
             if (!m_pending.exchange(true)) {
                 // Zoomed in, fewer pixels are left to show, and fewer are skipped.
-                const QRect part = zoomedPart(frame.size, m_zoom);
+                const QRect part = zoomedPart(frame.size, m_zoom * 100 / stream.zoomSet);
                 const int shrink = part.width() > 1920 ? 4 : part.width() > 1280 ? 2 : 1;
                 emit preview(toImage(reinterpret_cast<const uchar *>(frame.data.constData()), frame.size,
                                      frame.stride, uprightTurn(m_camera, m_viewTurn), m_camera.front, shrink, part));

@@ -5,6 +5,7 @@
 #include <QSize>
 #include <QString>
 #include <QThread>
+#include <QThreadPool>
 #include <QByteArray>
 #include <QImage>
 
@@ -23,6 +24,13 @@ struct CameraInfo {
     // when it doesn't have the size.
     int rateHd = 0;
     int rateUhd = 0;
+    // The device that gives its photos while it streams, by a read, with
+    // their size and layout; empty when it has none, and the stream stops
+    // for a photo.
+    QString stills;
+    QSize stillSize;
+    int stillStride = 0;
+    int stillBytes = 0;
 };
 
 // A recording made by handing the camera's frames to a hardware encoder as
@@ -59,6 +67,10 @@ QImage toImage(const uchar *data, const QSize &size, int stride, int rotation, b
 // 200 half its width and height. It starts on even pixels, as NV12 needs.
 QRect zoomedPart(const QSize &size, int percent);
 
+// Of a zoom in percent, the part the camera itself takes when it zooms as
+// far as top: what is left over is cropped from its frames.
+int cameraZoom(int percent, int top);
+
 // Degrees a camera's picture has to turn clockwise to stand upright while
 // the device itself is turned clockwise by turn degrees. A front camera
 // looks back at whoever holds it, and sees the device turn the other way.
@@ -86,7 +98,9 @@ public:
     explicit Capture(QObject *parent = nullptr) : QThread(parent) {}
     ~Capture() override { stop(); }
 
-    void begin(const CameraInfo &camera, const QSize &preview, int rate = 30);
+    // video streams for a recording: the camera zooms its frames itself,
+    // as far as it can, so the encoder gets them zoomed.
+    void begin(const CameraInfo &camera, const QSize &preview, int rate = 30, bool video = false);
     void stop();
     void takePhoto(const QString &file);
     // Starts a recording with the next frame, and ends it; recorded
@@ -99,7 +113,8 @@ public:
     // How the device is held and how far it is zoomed in, followed while it
     // streams: view turns the preview, to stand upright in the window; file
     // turns the photos and videos, to stand upright for whoever took them;
-    // zoom, in percent, crops the preview and the photos.
+    // zoom, in percent, crops the preview and the photos, and is the
+    // camera's own while it streams for video.
     void setView(int view, int file, int zoom) {
         m_viewTurn = view;
         m_fileTurn = file;
@@ -108,6 +123,11 @@ public:
 
 signals:
     void preview(const QImage &image);
+    // How far the camera zooms the stream that just began, in percent.
+    void zoomRange(int top);
+    // A photo was taken while the camera streams on, and is being written:
+    // photoSaved follows.
+    void photoTaken();
     void photoSaved(const QString &file);
     void failed(const QString &message);
     // A recording is on disk, with this many pictures; none means
@@ -126,6 +146,10 @@ private:
     // index, or -1. The frame is read in place until its buffer goes back.
     int dequeue(Stream &stream, RawFrame *out, QString *error);
     bool requeue(Stream &stream, int index, QString *error);
+    // A photo from the camera's stills device, taken while it streams.
+    bool readStill(RawFrame *out);
+    // Turns a frame into the photo's file and says how it went.
+    void savePhoto(const RawFrame &still, const QString &file);
     bool openEncoder(Encoder &encoder, const Stream &stream, const DirectRecording &recording);
     // Takes what the encoder has finished: frames go back to the camera,
     // pictures into the file. True once the last picture is out.
@@ -135,6 +159,7 @@ private:
     CameraInfo m_camera;
     QSize m_preview;
     int m_rate = 30;
+    bool m_video = false;
     DirectRecording m_request;
     bool m_requested = false;
     bool m_finish = false;
@@ -145,4 +170,6 @@ private:
     std::atomic<int> m_zoom{100};
     QMutex m_mutex;
     QString m_photoFile;
+    // Photos being written while the camera streams on.
+    QThreadPool m_savers;
 };

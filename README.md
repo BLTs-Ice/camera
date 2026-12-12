@@ -20,8 +20,14 @@ thumb, and what is drawn on them turns to face whoever holds it. How the
 device is held comes from its accelerometer, through iio-sensor-proxy.
 
 Two fingers zoom a photo, up to five times, by cropping to its middle; the
-chip of the lens in use says how far, and a tap on it goes back. A video is
-not zoomed: its frames go to the encoder as the camera gives them.
+chip of the lens in use says how far, and a tap on it goes back. A video's
+frames go to the encoder as the camera gives them, so a video zooms as far as
+the camera zooms them itself, also while it records: on the iPhone 8 Plus a
+little over twice at 1080p, and hardly at 4K.
+
+Where the camera gives its photos while it streams, as the iPhone 8 Plus
+does with its own driver, a photo is taken without stopping the viewfinder,
+and the next can follow while it is written.
 
 On a device held in the hand the picture is laid out over the whole screen,
 so a video keeps the screen's width and its top lies under the desktop's bar.

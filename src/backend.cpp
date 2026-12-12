@@ -28,13 +28,24 @@ Backend::Backend(const Places &places, QObject *parent)
 
     connect(&m_capture, &Capture::preview, this, &Backend::preview);
     connect(&m_capture, &Capture::recorded, this, &Backend::onRecorded);
+    connect(&m_capture, &Capture::zoomRange, this, &Backend::cameraZooms);
     connect(&m_capture, &Capture::photoSaved, this, [this](const QString &file) {
         m_lastFile = file;
         emit lastFileChanged();
+        m_unsaved = qMax(0, m_unsaved - 1);
         m_busy = false;
         emit busyChanged();
     });
+    // A camera that gives photos while it streams takes the next one while
+    // this one is written, but no more than two wait to be written.
+    connect(&m_capture, &Capture::photoTaken, this, [this] {
+        if (++m_unsaved < 2 && m_busy) {
+            m_busy = false;
+            emit busyChanged();
+        }
+    });
     connect(&m_capture, &Capture::failed, this, [this](const QString &message) {
+        m_unsaved = 0;
         if (m_busy) {
             m_busy = false;
             emit busyChanged();
@@ -155,12 +166,21 @@ void Backend::setWindowSideways(bool sideways) {
 }
 
 void Backend::setZoom(qreal zoom) {
-    zoom = canZoom() ? qBound(1.0, zoom, maxZoom) : 1.0;
+    zoom = qBound(1.0, zoom, topZoom());
     if (qFuzzyCompare(zoom, m_zoom))
         return;
     m_zoom = zoom;
     applyView();
     emit zoomChanged();
+}
+
+void Backend::cameraZooms(int percent) {
+    const qreal top = qMax(1.0, percent / 100.0);
+    if (qFuzzyCompare(top, m_videoZoom))
+        return;
+    m_videoZoom = top;
+    emit zoomRangeChanged();
+    setZoom(m_zoom);
 }
 
 void Backend::applyView() {
@@ -175,8 +195,9 @@ void Backend::restart() {
     setProblem(QString());
     // Each camera, and each of photo and video, starts with all it sees.
     setZoom(1.0);
+    cameraZooms(100);
     applyView();
-    m_capture.begin(m_cameras[m_camera], previewSize(), m_videoMode ? quality().rate : 30);
+    m_capture.begin(m_cameras[m_camera], previewSize(), m_videoMode ? quality().rate : 30, m_videoMode);
     applyControls();
 }
 
@@ -196,7 +217,15 @@ void Backend::primaryAction() {
     }
     m_busy = true;
     emit busyChanged();
-    m_capture.takePhoto(m_places.photos + "/" + stampedName("IMG", "jpg", QDateTime::currentDateTime()));
+    // Photos follow each other faster than their names' seconds.
+    QString name = stampedName("IMG", "jpg", QDateTime::currentDateTime());
+    if (name == m_lastStamp) {
+        name.insert(name.lastIndexOf('.'), QString("_%1").arg(++m_sameStamp + 1));
+    } else {
+        m_lastStamp = name;
+        m_sameStamp = 0;
+    }
+    m_capture.takePhoto(m_places.photos + "/" + name);
 }
 
 QString Backend::stampedName(const QString &prefix, const QString &suffix, const QDateTime &when) {
@@ -287,6 +316,8 @@ void Backend::setVideoMode(bool video) {
     stopRecording();
     m_videoMode = video;
     emit videoModeChanged();
+    emit zoomRangeChanged();
+    setZoom(m_zoom);
     restart();
 }
 

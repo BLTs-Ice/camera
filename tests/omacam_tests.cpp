@@ -672,8 +672,14 @@ private slots:
         QCOMPARE(turned.size(), QSize(24, 32));
         QVERIFY(qGray(turned.pixel(0, 0)) > 200);
 
+        // The camera takes what it can of a zoom; the rest is cropped.
+        QCOMPARE(cameraZoom(150, 219), 150);
+        QCOMPARE(cameraZoom(400, 219), 219);
+        QCOMPARE(cameraZoom(400, 0), 100);
+        QCOMPARE(cameraZoom(50, 219), 100);
+
         // The backend keeps the zoom within what a photo can be cropped to,
-        // and a video is never zoomed.
+        // and a video is zoomed only as far as its camera zooms.
         QTemporaryDir dir;
         Backend backend(emptyPlaces(dir));
         backend.setZoom(2.5);
@@ -687,6 +693,12 @@ private slots:
         QVERIFY(!backend.canZoom());
         backend.setZoom(3);
         QCOMPARE(backend.zoom(), 1.0);
+        backend.cameraZooms(219);
+        QVERIFY(backend.canZoom());
+        backend.setZoom(3);
+        QCOMPARE(backend.zoom(), 2.19);
+        backend.cameraZooms(110);
+        QCOMPARE(backend.zoom(), 1.1);
     }
 
     void themeFallsBack() {
