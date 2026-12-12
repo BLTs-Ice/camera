@@ -63,8 +63,10 @@ cmake --install build --prefix ~/.local
 ```
 
 It needs Qt 6 (base, declarative, svg, wayland), FFmpeg's libraries and
-PipeWire. On Omarchy A `~/.local/bin` is not on the launcher's path: give the
-installed `camera.desktop` the full path in `Exec=`.
+PipeWire. Installed anywhere but `/usr`, the launcher entry names the binary
+by its full path, because a launcher's path has no `~/.local/bin`.
+`-DOMARCHY_ICON_SETS=ON` also installs the icon template for Omarchy A's
+icon sets.
 
 ## The icon
 
