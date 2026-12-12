@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <title>Omacam</title>
+  <title>Camera</title>
   <desc>A camera seen from the front: a dark body with a lilac shutter button and a pale flash window, and a lens in the main color with a dark aperture, each piece with a hard shadow, on a transparent background.</desc>
   <defs>
     <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">

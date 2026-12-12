@@ -3,7 +3,7 @@
         <file alias="Main.qml">Main.qml</file>
         <file alias="Chip.qml">Chip.qml</file>
         <file alias="flip.svg">flip.svg</file>
-        <file alias="omacam.svg">../share/omacam.svg</file>
+        <file alias="camera.svg">../share/camera.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
         <file alias="i18n/tr.json">i18n/tr.json</file>

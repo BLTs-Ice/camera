@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
-import Omacam
+import Camera
 
 ApplicationWindow {
     id: win
@@ -11,7 +11,7 @@ ApplicationWindow {
     minimumWidth: 320
     minimumHeight: 320
     visible: true
-    title: "Omacam"
+    title: "Camera"
     color: "black"
 
     Material.theme: theme.light ? Material.Light : Material.Dark

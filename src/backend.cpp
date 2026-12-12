@@ -16,9 +16,9 @@ Backend::Backend(const Places &places, QObject *parent)
     : QObject(parent), m_places(places), m_orientation(places.sensor) {
     connect(&m_orientation, &DeviceOrientation::changed, this, [this] { setDeviceTurn(m_orientation.turn()); });
     if (m_places.photos.isEmpty())
-        m_places.photos = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/Omacam";
+        m_places.photos = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/Camera";
     if (m_places.videos.isEmpty())
-        m_places.videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + "/Omacam";
+        m_places.videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + "/Camera";
 
     m_cameras = findCameras(m_places.devices);
     if (m_places.probe)

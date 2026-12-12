@@ -1,10 +1,10 @@
-# Omacam
+# Camera
 
 A camera for Omarchy on a phone held upright: photos and video from the rear,
 telephoto and front cameras, with sound, through the phone's own video encoder
 where it has one. Built for the iPhone 8 Plus running Omarchy A.
 
-Photos go to `~/Pictures/Omacam`, videos to `~/Videos/Omacam`.
+Photos go to `~/Pictures/Camera`, videos to `~/Videos/Camera`.
 
 ## Using it
 
@@ -45,7 +45,7 @@ so a video keeps the screen's width and its top lies under the desktop's bar.
 | ? | Show or hide the shortcuts |
 | Q | Quit, or end the video being recorded |
 
-`omacam --help` and `omacam --version` answer without a display. There is
+`camera --help` and `camera --version` answer without a display. There is
 nothing else to drive from the command line: the app needs its cameras.
 
 ## Building
@@ -58,12 +58,12 @@ cmake --install build --prefix ~/.local
 
 It needs Qt 6 (base, declarative, svg, wayland), FFmpeg's libraries and
 PipeWire. On Omarchy A `~/.local/bin` is not on the launcher's path: give the
-installed `omacam.desktop` the full path in `Exec=`.
+installed `camera.desktop` the full path in `Exec=`.
 
 ## The icon
 
-`share/omacam.svg` is the icon in fixed colors, for desktops that draw it as
-it is. `share/omacam.svg.tpl` is the same drawing for Omarchy's icon sets,
+`share/camera.svg` is the icon in fixed colors, for desktops that draw it as
+it is. `share/camera.svg.tpl` is the same drawing for Omarchy's icon sets,
 which color it with the theme: put it in `~/.config/omarchy/icons/papercraft/`
 and run `omarchy-theme-set-icons`.
 

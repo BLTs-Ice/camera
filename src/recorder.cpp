@@ -405,10 +405,10 @@ bool Microphone::begin(Recorder *recorder) {
     }();
     pw_init(nullptr, nullptr);
     d->recorder = recorder;
-    d->loop = pw_thread_loop_new("omacam-microphone", nullptr);
+    d->loop = pw_thread_loop_new("camera-microphone", nullptr);
     if (!d->loop)
         return false;
-    d->stream = pw_stream_new_simple(pw_thread_loop_get_loop(d->loop), "Omacam",
+    d->stream = pw_stream_new_simple(pw_thread_loop_get_loop(d->loop), "Camera",
                                      pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture",
                                                        PW_KEY_MEDIA_ROLE, "Camera", nullptr),
                                      &events, d.get());

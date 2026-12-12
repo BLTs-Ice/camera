@@ -180,14 +180,14 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 
 } // namespace
 
-class OmacamTests : public QObject {
+class CameraTests : public QObject {
     Q_OBJECT
 
 private slots:
     void initTestCase() {
         QQuickStyle::setStyle("Material");
-        qmlRegisterType<PreviewItem>("Omacam", 1, 0, "Preview");
-        qmlRegisterUncreatableType<Backend>("Omacam", 1, 0, "Backend", "The backend is made in C++.");
+        qmlRegisterType<PreviewItem>("Camera", 1, 0, "Preview");
+        qmlRegisterUncreatableType<Backend>("Camera", 1, 0, "Backend", "The backend is made in C++.");
     }
 
     // A directory with no video devices in it, and nowhere real to save.
@@ -890,7 +890,7 @@ private slots:
 
     void helpAndVersionNeedNoDisplay() {
         // The binary beside the tests, with every way to a display taken away.
-        const QString binary = QCoreApplication::applicationDirPath() + "/omacam";
+        const QString binary = QCoreApplication::applicationDirPath() + "/camera";
         QVERIFY2(QFile::exists(binary), qPrintable(binary));
         QProcessEnvironment bare = QProcessEnvironment::systemEnvironment();
         for (const char *name : {"WAYLAND_DISPLAY", "DISPLAY", "QT_QPA_PLATFORM"})
@@ -907,9 +907,9 @@ private slots:
         };
         QByteArray out, err;
         QCOMPARE(run({"--version"}, &out, &err), 0);
-        QVERIFY2(out.startsWith("omacam "), out.constData());
+        QVERIFY2(out.startsWith("camera "), out.constData());
         QCOMPARE(run({"--help"}, &out, &err), 0);
-        QVERIFY(out.contains("Usage: omacam"));
+        QVERIFY(out.contains("Usage: camera"));
         QCOMPARE(run({"--nonsense"}, &out, &err), 1);
         QVERIFY(err.contains("unknown argument --nonsense"));
     }
@@ -1024,5 +1024,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(OmacamTests)
-#include "omacam_tests.moc"
+QTEST_MAIN(CameraTests)
+#include "camera_tests.moc"

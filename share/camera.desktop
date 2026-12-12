@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=Omacam
+Name=Camera
 Comment=Take photos and record video
-Name[tr]=Omacam
+Name[tr]=Kamera
 Comment[tr]=Fotoğraf çek ve video kaydet
-Name[da]=Omacam
+Name[da]=Kamera
 Comment[da]=Tag fotos og optag video
-Exec=omacam
-Icon=omacam
+Exec=camera
+Icon=camera
 Terminal=false
 Categories=AudioVideo;Video;Photography;
-StartupWMClass=omacam
+StartupWMClass=camera
