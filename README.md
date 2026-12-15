@@ -60,6 +60,9 @@ To add a language, place the translated JSON in [src/i18n](src/i18n) and registe
 
 ## Building
 
+The menu lists this app as **Camera (Phone Suite)** so you can distinguish it from
+Omarchy A's built-in `omacam`. You can install it on its own and run `camera`.
+
 ```sh
 bin/build   # cmake into build/
 bin/test    # builds, then runs the tests offscreen
