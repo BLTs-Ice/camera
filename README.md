@@ -4,7 +4,7 @@ A camera for Omarchy on a phone held upright: photos and video from the rear,
 telephoto and front cameras, with sound, through the phone's own video encoder
 where it has one. Built for the iPhone 8 Plus running Omarchy A.
 
-Photos go to `~/Pictures/Camera`, videos to `~/Videos/Camera`. Camera works independently and is also included in [Phone Suite](https://github.com/BLTs-Ice/phone-suite).
+Photos go to `~/Pictures/Camera`, videos to `~/Videos/Camera`. Camera is a standalone app. Install it separately for photo and video capture.
 
 <img src="docs/screenshot.png" width="230" alt="The camera window over a drawn night scene of blue mountains: lens chips, photo and video modes, the shutter and the zoom slider">
 
@@ -60,7 +60,7 @@ To add a language, place the translated JSON in [src/i18n](src/i18n) and registe
 
 ## Building
 
-The menu lists this app as **Camera (Phone Suite)** so you can distinguish it from
+The menu lists this app as **Camera (V4L2)** so you can distinguish it from
 Omarchy A's built-in `omacam`. You can install it on its own and run `camera`.
 
 ```sh

@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=Camera (Phone Suite)
-Name[tr]=Kamera (Phone Suite)
-Name[de]=Kamera (Phone Suite)
-Name[es]=Cámara (Phone Suite)
-Name[fr]=Appareil photo (Phone Suite)
-Name[it]=Fotocamera (Phone Suite)
-Name[pt]=Câmera (Phone Suite)
-Name[ru]=Камера (Phone Suite)
+Name=Camera (V4L2)
+Name[tr]=Kamera (V4L2)
+Name[de]=Kamera (V4L2)
+Name[es]=Cámara (V4L2)
+Name[fr]=Appareil photo (V4L2)
+Name[it]=Fotocamera (V4L2)
+Name[pt]=Câmera (V4L2)
+Name[ru]=Камера (V4L2)
 Comment=Take photos and record video
 Comment[tr]=Fotoğraf çek ve video kaydet
 Comment[de]=Fotos aufnehmen und Videos aufzeichnen

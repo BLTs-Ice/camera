@@ -22,6 +22,6 @@ for prefix in /usr "/opt/Local Apps"; do
     entry=camera
   fi
   grep -Fxq "Exec=$entry" "$target/share/applications/camera.desktop"
-  grep -Fxq 'Name=Camera (Phone Suite)' "$target/share/applications/camera.desktop"
-  grep -Fxq 'Name[tr]=Kamera (Phone Suite)' "$target/share/applications/camera.desktop"
+  grep -Fxq 'Name=Camera (V4L2)' "$target/share/applications/camera.desktop"
+  grep -Fxq 'Name[tr]=Kamera (V4L2)' "$target/share/applications/camera.desktop"
 done
