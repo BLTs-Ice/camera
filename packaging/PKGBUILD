@@ -1,0 +1,39 @@
+# ARM64 release from 306bfc5b3a1bf8832e9b280494195a65064b347d.
+# Run makepkg in this directory with the release source tarball, or let it download it.
+pkgname=camera
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='V4L2 photo and video capture for Omarchy A'
+arch=(aarch64)
+url='https://github.com/BLTs-Ice/camera'
+license=(MIT)
+depends=(gcc-libs glibc qt6-base qt6-declarative qt6-imageformats qt6-svg qt6-wayland
+         ffmpeg libpipewire)
+optdepends=('iio-sensor-proxy: handheld orientation and rotation')
+makedepends=(cmake pkgconf)
+checkdepends=(dbus ttf-dejavu)
+options=(!debug !lto)
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver-source.tar.gz")
+sha256sums=('ca29548eb953efb2835e1fd594f147e5d59765f45dd3b9f71f1e1c282dc9b469')
+PKGEXT='.pkg.tar.zst'
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-2} bin/build \
+    -DCMAKE_INSTALL_PREFIX=/usr -DOMARCHY_ICON_SETS=ON
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+  dbus-run-session --config-file="$PWD/tools/demo-bus.conf" -- \
+    ctest --test-dir build --output-on-failure --no-tests=error --timeout 90
+  bash tests/check-install
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  DESTDIR="$pkgdir" cmake --install build
+  test -x "$pkgdir/usr/bin/$pkgname"
+  test -f "$pkgdir/usr/share/applications/$pkgname.desktop"
+}

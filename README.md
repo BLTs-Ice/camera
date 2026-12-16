@@ -10,6 +10,18 @@ Photos go to `~/Pictures/Camera`, videos to `~/Videos/Camera`. Camera is a stand
 
 The preview shows a drawing, [docs/viewfinder.svg](docs/viewfinder.svg), in place of a camera's picture, with stand-in lenses.
 
+## Install on Omarchy A
+
+Run as your desktop user in a terminal on the ARM64 phone.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BLTs-Ice/camera/main/install.sh | bash
+```
+
+Look for **Camera (V4L2)** in the launcher or run `camera`. It installs alongside Omarchy A’s built-in `omacam` and Phone Suite. The installer leaves the existing camera, kernel and camera firmware in place. Capture requires compatible hardware and drivers.
+
+The [installer](install.sh) verifies the SHA-256 digest and package identity before asking pacman to install the [ARM64 release](https://github.com/BLTs-Ice/camera/releases/tag/v0.1.0). The [build recipe](packaging/PKGBUILD) is available separately. To remove this standalone package, run `sudo pacman -R camera`.
+
 ## Using it
 
 The whole window is the viewfinder; what the picture leaves free is filled
